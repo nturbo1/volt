@@ -94,3 +94,6 @@ Cpp11BracedListStyle: false
 FixNamespaceComments: false
 MacroBlockBegin: ''
 MacroBlockEnd: ''
+
+# C++ specific
+BreakTemplateDeclarations: Yes
