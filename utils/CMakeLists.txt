@@ -1,0 +1,11 @@
+add_library(utils
+    cli.cpp
+)
+target_link_libraries(utils
+    PUBLIC
+    compiler_warnings
+)
+target_include_directories(utils
+    PUBLIC
+    ${PROJECT_INCLUDE_DIR}
+)
