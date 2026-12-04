@@ -1,5 +1,6 @@
 add_library(utils
     cli.cpp
+    vlt_string.cpp
 )
 target_link_libraries(utils
     PUBLIC

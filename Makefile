@@ -22,4 +22,4 @@ test:
 	@cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 	@cmake --build build --target exectests
 	@./build/tests/exectests
-	# @cd ./build && ctest --rerun-failed --output-on-failure
+#	@cd ./build && ctest --rerun-failed --output-on-failure

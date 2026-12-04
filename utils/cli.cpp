@@ -1,587 +1,176 @@
 #include "cli.h"
+#include "vlt_assert.h"
+#include "vlt_string.h"
 
-#include <charconv>
-#include <iostream>
-#include <limits>
+#include <cstdio>
 #include <memory>
-#include <optional>
 #include <string>
-#include <unordered_map>
 #include <utility>
-#include <variant>
 
-namespace vlt::utils::cli
+namespace vlt::cli
 {
-std::ostream& operator<<(std::ostream& out, const ArgValue& argValue)
+Argument::Argument(std::optional<std::string> shortName, std::optional<std::string> longName)
+    : optShortName(std::move(shortName))
+    , optLongName(std::move(longName))
 {
-    if (std::holds_alternative<bool>(argValue))
-        out << std::get<bool>(argValue);
-    else if (std::holds_alternative<long long>(argValue))
-        out << std::get<long long>(argValue);
-    else if (std::holds_alternative<double>(argValue))
-        out << std::get<double>(argValue);
-    else if (std::holds_alternative<std::string>(argValue))
-        out << "\"" << std::get<std::string>(argValue) << "\"";
-    else
-        out << "<no value>";
-
-    return out;
+    VLT_ASSERT(shortName || longName);
 }
 
-bool Argument::operator==(const Argument& other) const
+Flag::Flag(std::optional<std::string> shortName, std::optional<std::string> longName)
+    : Argument(shortName, longName)
 {
-    return (singleDashName == other.singleDashName)
-           && (doubleDashName == other.doubleDashName)
-           && (defaultValue == other.defaultValue)
-           && (value == other.value);
 }
 
-std::ostream& operator<<(std::ostream& out, const Argument& arg)
+Command::Command(std::string name)
+    : m_name(std::move(name))
 {
-    out << "{ singleDashName: ";
-    if (arg.singleDashName)
-        out << "\"" << arg.singleDashName.value() << "\", ";
-    else
-        out << "<no value>, ";
-
-    out << "doubleDashName: ";
-    if (arg.doubleDashName)
-        out << "\"" << arg.doubleDashName.value() << "\", ";
-    else
-        out << "<no value>, ";
-
-    out << "defaultValue: ";
-    if (arg.defaultValue)
-        out << arg.defaultValue.value() << ", ";
-    else
-        out << "<no value>, ";
-
-    out << "value: ";
-    if (arg.value)
-        out << arg.value.value();
-    else
-        out << "<no value>";
-
-    out << " }";
-
-    return out;
 }
 
-bool argIsRequired(const Argument& arg)
+ConfigError Command::addFlag(std::optional<std::string> const& optShortName,
+                             std::optional<std::string> const& optLongName)
 {
-    return !(arg.defaultValue);
-}
+    VLT_ASSERT(optShortName || optLongName);
 
-bool argIsFlag(const Argument& arg)
-{
-    if (arg.defaultValue)
-        return std::holds_alternative<bool>(arg.defaultValue.value());
-    if (arg.value)
-        return std::holds_alternative<bool>(arg.value.value());
-
-    return false;
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// Command
-/////////////////////////////////////////////////////////////////////////////////////////
-ConfigError Command::addArg(const std::optional<std::string>& singleDashName,
-                            const std::optional<std::string>& doubleDashName,
-                            const std::optional<ArgValue>& defaultValue)
-{
-    std::string singleDashNameTrimmed;
-    if (singleDashName)
+    if (optShortName)
     {
-        ConfigError err{ ConfigError::None };
-        err = getTrimmedSingleDashName(singleDashName.value(), singleDashNameTrimmed);
-        if (err != ConfigError::None)
-            return err;
-
-        if (m_singleDashNameToIdxMap.contains(singleDashNameTrimmed))
-            return ConfigError::ArgExistsBySingleDashName;
-    }
-
-    std::string doubleDashNameTrimmed;
-    if (doubleDashName)
-    {
-        ConfigError err{ ConfigError::None };
-        err = getTrimmedDoubleDashName(doubleDashName.value(), doubleDashNameTrimmed);
-        if (err != ConfigError::None)
-            return err;
-
-        if (m_doubleDashNameToIdxMap.contains(doubleDashNameTrimmed))
-            return ConfigError::ArgExistsByDoubleDashName;
-    }
-
-    if (defaultValue
-        && std::holds_alternative<bool>(defaultValue.value())
-        && std::get<bool>(defaultValue.value()))
-        // A boolean value is passed as the argument's default value, which indicates that the
-        // argument is a flag. However, a flag's default value can't be true because if the flag is
-        // absent or not provided in the command line, then it should be automatically assumed that
-        // it's not enabled or, in other words, is set to its default value, which must be false.
-        return ConfigError::ArgDefaultValueBoolMustBeFalse;
-
-    m_args.emplace_back(singleDashName, doubleDashName, defaultValue, std::nullopt);
-    const std::size_t idxOfNewArg{ m_args.size() - 1 };
-    if (!singleDashNameTrimmed.empty())
-        m_singleDashNameToIdxMap[singleDashNameTrimmed] = idxOfNewArg;
-    if (!doubleDashNameTrimmed.empty())
-        m_doubleDashNameToIdxMap[doubleDashNameTrimmed] = idxOfNewArg;
-
-    return ConfigError::None;
-}
-
-std::pair<ConfigError, Argument> Command::getArg(
-    const std::optional<std::string>& singleDashName,
-    const std::optional<std::string>& doubleDashName) const
-{
-    std::size_t idxOfArg{ 0 };
-    const auto err{ getArgIdx(singleDashName, doubleDashName, idxOfArg) };
-    if (err != ConfigError::None)
-        return { err, {} };
-
-    return std::make_pair(ConfigError::None, m_args[idxOfArg]);
-}
-
-ConfigError Command::setArgValue(const std::optional<std::string>& singleDashName,
-                                 const std::optional<std::string>& doubleDashName,
-                                 const ArgValue& value)
-{
-    std::size_t idxOfArg{ 0 };
-    const auto err{ getArgIdx(singleDashName, doubleDashName, idxOfArg) };
-    if (err != ConfigError::None)
-        return err;
-
-    Argument& arg{ m_args[idxOfArg] };
-    if ((arg.defaultValue && (arg.defaultValue.value().index() != value.index()))
-        || (arg.value && (arg.value.value().index() != value.index())))
-    {
-        return ConfigError::ValueTypeDoesNotMatchArgValueType;
-    }
-
-    arg.value = value;
-
-    return ConfigError::None;
-}
-
-ConfigError Command::getArgIdx(const std::optional<std::string>& singleDashName,
-                               const std::optional<std::string>& doubleDashName,
-                               std::size_t& idx) const
-{
-    if (!singleDashName && !doubleDashName)
-        return ConfigError::NeitherSingleNorDoubleDashNameProvided;
-
-    int idxOfArg{ -1 };
-    if (singleDashName)
-    {
-        std::string singleDashNameTrimmed;
-        ConfigError err{ ConfigError::None };
-        err = getTrimmedSingleDashName(singleDashName.value(), singleDashNameTrimmed);
-        if (err != ConfigError::None)
-            return err;
-
-        if (const auto it = m_singleDashNameToIdxMap.find(singleDashNameTrimmed);
-            it != m_singleDashNameToIdxMap.end())
+        if (const auto [flagIsFoundByShortName, flagIdx] = findArgIdx(optShortName, std::nullopt);
+            flagIsFoundByShortName)
         {
-            const std::size_t idxOfArgFromSingleDashNameMap{ it->second };
-            VLT_DASSERT(idxOfArgFromSingleDashNameMap
-                        <= static_cast<std::size_t>(std::numeric_limits<int>::max()));
-            idxOfArg = static_cast<int>(idxOfArgFromSingleDashNameMap);
+            return configError(ConfigErrorCode::ArgExists,
+                               "Flag",
+                               (optShortName ? "short-name: " + optShortName.value() : ""));
+        }
+    }
+    if (optLongName)
+    {
+        if (const auto [flagIsFoundByLongName, flagIdx] = findArgIdx(std::nullopt, optLongName);
+            flagIsFoundByLongName)
+        {
+            return configError(ConfigErrorCode::ArgExists,
+                               "Flag",
+                               (optLongName ? "long-name: " + optLongName.value() : ""));
+        }
+    }
+
+    m_args.push_back(std::make_unique<Flag>(optShortName, optLongName));
+    const auto argIdx{ m_args.size() - 1 };
+    const Argument* arg = m_args[argIdx].get();
+    if (optShortName)
+        m_mapShortNameToIdx[arg->optShortName.value()] = argIdx;
+    if (optLongName)
+        m_mapLongNameToIdx[arg->optLongName.value()] = argIdx;
+
+    return ConfigError{};
+}
+
+ConfigError Command::setFlag(std::string const& name /* either short or long name */)
+{
+    auto flagSearchRes = findArgIdx(name, std::nullopt);
+    if (!flagSearchRes.first)
+        // search by the long name if not found by the short name
+        flagSearchRes = findArgIdx(std::nullopt, name);
+    if (!flagSearchRes.first) // if not found either by short name or long name
+        return configError(ConfigErrorCode::ArgNotFound, "Flag", "name = " + name);
+
+    VLT_DASSERT(flagSearchRes.first && flagSearchRes.second < m_args.size());
+    auto* arg = m_args[flagSearchRes.second].get();
+    VLT_ASSERT(arg);
+    if (auto* flag = dynamic_cast<Flag*>(arg))
+    {
+        flag->isSet = true;
+        return ConfigError{};
+    }
+
+    return configError(ConfigErrorCode::ArgNotFound, "Flag", "name = " + name);
+}
+
+Command& Command::addSubCommand(const std::string& name)
+{
+    const auto [cmdIt, inserted] = m_subCommands.insert({ name, Command(name) });
+    return cmdIt->second;
+}
+
+void Command::logConfigErr(const ConfigError& err)
+{
+    if (!err.msg.empty())
+        m_configErrMsgs.push_back(err.msg);
+    else
+        VLT_DASSERT(false);
+}
+
+// Should match both names if they both exist for an argument to be found.
+std::pair<bool, std::size_t> Command::findArgIdx(const std::optional<std::string>& optShortName,
+                                                 const std::optional<std::string>& optLongName)
+{
+    VLT_ASSERT(optShortName || optLongName, neitherShortNorLongNameProvidedErrMsg);
+
+    std::pair<bool, std::size_t> res{ false, 0 };
+    if (optShortName)
+    {
+        if (const auto shortNameIt = m_mapShortNameToIdx.find(optShortName.value());
+            shortNameIt != m_mapShortNameToIdx.end())
+        {
+            res.first = true;
+            res.second = shortNameIt->second;
         }
         else
         {
-            return ConfigError::NoArgFoundBySingleDashName; // if a single dash name is provided
-                                                            // then it should match the argument's
-                                                            // single dash name
+            return { false, 0 };
         }
     }
-
-    if (doubleDashName)
+    if (optLongName)
     {
-        std::string doubleDashNameTrimmed;
-        ConfigError err{ ConfigError::None };
-        err = getTrimmedDoubleDashName(doubleDashName.value(), doubleDashNameTrimmed);
-        if (err != ConfigError::None)
-            return err;
-
-        if (const auto it = m_doubleDashNameToIdxMap.find(doubleDashNameTrimmed);
-            it != m_doubleDashNameToIdxMap.end())
+        if (const auto longNameIt = m_mapLongNameToIdx.find(optLongName.value());
+            longNameIt != m_mapLongNameToIdx.end())
         {
-            const std::size_t idxOfArgFromDoubleDashNameMap{ it->second };
-            VLT_DASSERT(idxOfArgFromDoubleDashNameMap
-                        <= static_cast<std::size_t>(std::numeric_limits<int>::max()));
-            VLT_DASSERT((idxOfArg < 0)
-                            || (idxOfArg == static_cast<int>(idxOfArgFromDoubleDashNameMap)),
-                        INDICES_FROM_SINGLEDASHNAMEMAP_AND_DOUBLEDASHNAMEMAP_DONT_MATCH);
-
-            idxOfArg = static_cast<int>(idxOfArgFromDoubleDashNameMap);
+            const auto foundArgIdx{ longNameIt->second };
+            VLT_ASSERT(!(res.first) || (res.second == foundArgIdx),
+                       "Argument indices by the short name and long name don't match!");
+            res.first = true;
+            res.second = foundArgIdx;
         }
         else
         {
-            return ConfigError::NoArgFoundByDoubleDashName; // if a double dash name is provided
-                                                            // then it should match the argument's
-                                                            // double dash name
+            return { false, 0 };
         }
     }
-    VLT_ASSERT(idxOfArg >= 0,
-               "Either idxOfArg must have been set to a >=0 value or the function must have been "
-               "returned by now.");
+    VLT_DASSERT(res.first); // the argument must be found or the function must have returned by now.
 
-    idx = idxOfArg;
-    return ConfigError::None;
+    return res;
 }
 
-const std::string& Command::name() const
+std::pair<ConfigError, std::string> Command::trimDashPrefixes(const std::string& name,
+                                                              const bool isShortName = true)
 {
-    return m_name;
-}
+    if (name.empty() || name[0] != '-')
+        // TODO: Should empty name be considered invalid?
+        return std::make_pair(ConfigError{}, name);
+    // then !name.empty() && name[0] == '-'
 
-const std::vector<Argument> Command::args() const
-{
-    return m_args;
-}
+    if (name.size() < 2)
+        return std::make_pair(configError(ConfigErrorCode::InvalidArgNamePrefix, name), "");
 
-ConfigError Command::getTrimmedSingleDashName(const std::string& singleDashName,
-                                              std::string& trimmedSingleDashName,
-                                              const std::size_t startPos)
-{
-    std::size_t currStartPos{ startPos };
-    if (singleDashName.empty())
-        return ConfigError::InvalidSingleDashName;
-
-    if (singleDashName[0] == '-')
+    VLT_DASSERT(name[0] == '-');
+    if (name[1] == '-')
     {
-        if (singleDashName.size() < 2)
-            return ConfigError::InvalidSingleDashName;
+        if (isShortName)
+            return std::make_pair(configError(ConfigErrorCode::InvalidArgNamePrefix,
+                                              "'" + name + "' for a short name."),
+                                  "");
 
-        currStartPos++;
-        if (singleDashName[1] == '-') // Prefix of more than 1 dash is invalid
-            return ConfigError::InvalidSingleDashNamePrefix;
-    }
-    trimmedSingleDashName
-        = std::string(singleDashName, currStartPos, singleDashName.size() - currStartPos);
+        VLT_DASSERT(name.size() >= 2);
+        if (name.size() == 2)
+            return std::make_pair(configError(ConfigErrorCode::InvalidArgNamePrefix, name), "");
 
-    return ConfigError::None;
-}
-
-ConfigError Command::getTrimmedDoubleDashName(const std::string& doubleDashName,
-                                              std::string& trimmedDoubleDashName,
-                                              const std::size_t startPos)
-{
-    std::size_t currStartPos{ startPos };
-    if (doubleDashName.empty())
-        return ConfigError::InvalidDoubleDashName;
-
-    if (doubleDashName[0] == '-')
-    {
-        if (doubleDashName.size() < 3)
-            return ConfigError::InvalidDoubleDashName;
-        if (doubleDashName[1] != '-')
-            return ConfigError::InvalidDoubleDashNamePrefix;
-        if (doubleDashName[2] == '-') // Prefix of more than 2 dashes is invalid
-            return ConfigError::InvalidDoubleDashNamePrefix;
-        currStartPos += 2;
-    }
-    trimmedDoubleDashName
-        = std::string(doubleDashName, currStartPos, doubleDashName.size() - currStartPos);
-
-    return ConfigError::None;
-}
-
-ConfigError Command::validateName(const std::string& commandName)
-{
-    if (commandName.empty())
-        return ConfigError::InvalidCommandName;
-
-    // TODO: Implement!!!
-    return ConfigError::None;
-}
-
-std::ostream& operator<<(std::ostream& out, const Command& cmd)
-{
-    out << "{ name: " << "\"" << cmd.name() << "\"" << ", args: [";
-    const auto& args = cmd.args();
-    for (std::size_t i{}; i < args.size(); i++)
-        out << args[i] << ((i + 1) < args.size() ? ", " : " ");
-    out << "]";
-
-    // the end
-    out << " }";
-
-    return out;
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// SubCommand
-/////////////////////////////////////////////////////////////////////////////////////////
-SubCommand::SubCommand(const std::string& name)
-    : Command(name)
-{
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// RootCommand
-/////////////////////////////////////////////////////////////////////////////////////////
-RootCommand::RootCommand(const std::string& name)
-    : Command(name)
-{
-}
-
-SubCommand& RootCommand::addSubCommand(const std::string& name)
-{
-    auto [it, inserted] = m_subCommands.try_emplace(name, name);
-    return it->second;
-}
-
-SubCommand* RootCommand::findSubCommandByName(const std::string& name)
-{
-    if (m_subCommands.contains(name))
-    {
-        SubCommand& foundSubCommand{ m_subCommands[name] };
-        return &foundSubCommand;
-    }
-    else
-        return nullptr;
-}
-
-std::ostream& operator<<(std::ostream& out, const RootCommand& rootCmd)
-{
-    out << "{ name: " << "\"" << rootCmd.name() << "\"" << ", args: [ ";
-    const auto& args = rootCmd.args();
-    for (std::size_t i{}; i < args.size(); i++)
-        out << args[i] << ((i + 1) < args.size() ? ", " : " ");
-    out << "], ";
-
-    out << "commands: [ ";
-    const auto& cmds = rootCmd.m_subCommands;
-    for (auto it{ cmds.begin() }; it != cmds.end();)
-        out << it->second << ((++it) != cmds.end() ? ", " : " ");
-    out << "]";
-
-    // the end
-    out << " }";
-
-    return out;
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// Parsing functions
-/////////////////////////////////////////////////////////////////////////////////////////
-ParseError parse(RootCommand& rootCommand, int argc, const char* const* const argv)
-{
-    VLT_DASSERT(argc > 0); // Must always include the root command/executable name.
-    std::string rootCommandName{ argv[0] };
-    VLT_DASSERT(rootCommand.name() == rootCommandName);
-
-    if (argc < 2)
-        return ParseError::None;
-
-    VLT_DASSERT(argv);
-    std::string_view firstArgRawName{ argv[1] };
-    if (firstArgRawName.empty())
-    {
-        // TODO: Should you parse positional arguments???
-        return ParseError::InvalidCommandName;
-    }
-    else
-    {
-        if (firstArgRawName[0] == '-') // if an option, flag, etc. but not a subcommand
-        {
-            return parseArgs(rootCommand,
-                             (argc - 1) /* exclude the root command name */,
-                             (argv + 1) /* exclude the root command name */);
-        }
-        else // if a subcommand
-        {
-            std::string subCommandName{ firstArgRawName };
-            auto err{ ParseError::None };
-            err = validateCommandName(subCommandName);
-            if (err != ParseError::None)
-                return err;
-
-            SubCommand* subCommand{ rootCommand.findSubCommandByName(subCommandName) };
-            if (subCommand)
-                return parseArgs(*subCommand,
-                                 (argc - 2) /* exclude the root and sub command names */,
-                                 (argv + 2) /* exclude the root and sub command names */);
-
-            return ParseError::NoSubCommandExistsByName;
-        }
-    }
-}
-
-ParseError parseArgs(Command& command, const int argc, const char* const* const argv)
-{
-    VLT_DASSERT((argc > 0) && argv && argv[0]);
-    if (argc <= 0)
-        return ParseError::None;
-
-    int argPos{ 0 };
-    while (argPos < argc)
-    {
-        std::optional<std::string> singleDashName;
-        std::optional<std::string> doubleDashName;
-        const std::string_view argString{ argv[argPos] };
-        if (argString.size() > 1 && argString[0] == '-')
-        {
-            auto [errOfParsingArgString, argName, rawArgValue] = parseRawCliArgString(argString);
-            if (errOfParsingArgString != ParseError::None)
-                return errOfParsingArgString;
-
-            if (argName.size() > 2 && argName[1] == '-')
-                doubleDashName = argName;
-            else
-                singleDashName = argName;
-
-            const auto [err, arg] = command.getArg(singleDashName, doubleDashName);
-            if (const auto parseErr{ convertToParseError(err) }; parseErr != ParseError::None)
-                return parseErr;
-            else
-                // Assert that if no parse error, then no config error
-                VLT_DASSERT(err == ConfigError::None);
-
-            VLT_DASSERT(!(arg.value),
-                        "Argument value shouldn't have been set before the command line arguments "
-                        "are parsed.");
-
-            if (argIsFlag(arg))
-            {
-                if (!rawArgValue.empty()) // Flags can't be passed as <name>=<value>
-                    return ParseError::WrongFormat;
-
-                const auto configErr{ command.setArgValue(singleDashName, doubleDashName, true) };
-                if (const auto parseErr{ convertToParseError(configErr) };
-                    parseErr != ParseError::None)
-                    return parseErr;
-            }
-            else
-            {
-                if (rawArgValue.empty())
-                {
-                    if (++argPos >= argc)
-                        return ParseError::ArgValueNotProvided;
-
-                    rawArgValue = argv[argPos];
-                }
-
-                ArgValue argValue{};
-                const auto e{ parseRawArgValue(arg, rawArgValue, argValue) };
-                if (e != ParseError::None)
-                    return e;
-
-                const auto configErr{
-                    command.setArgValue(singleDashName, doubleDashName, argValue)
-                };
-                if (const auto parseErr{ convertToParseError(configErr) };
-                    parseErr != ParseError::None)
-                    return parseErr;
-            }
-        }
-        else
-        {
-            return ParseError::InvalidArgName;
-        }
-
-        argPos++;
+        return std::make_pair(ConfigError{}, name.substr(2, name.size() - 2));
     }
 
-    return ParseError::None;
+    if (!isShortName) // if long name
+        return std::make_pair(
+            configError(ConfigErrorCode::InvalidArgNamePrefix, "'" + name + "' for a long name."),
+            "");
+
+    return std::make_pair(ConfigError{}, name.substr(1, name.size() - 1));
 }
 
-std::tuple<ParseError, std::string_view, std::string_view> parseRawCliArgString(
-    const std::string_view& rawArgString)
-{
-    constexpr char delim{ '=' };
-    std::string_view argName{ rawArgString };
-    std::string_view rawArgValue{};
-
-    if (const auto firstEqSymbPos{ rawArgString.find(delim) }; firstEqSymbPos != rawArgString.npos)
-    {
-        argName = std::string_view{ rawArgString.begin(), rawArgString.begin() + firstEqSymbPos };
-        rawArgValue = std::string_view{ rawArgString.begin() + firstEqSymbPos, rawArgString.end() };
-
-        if (const auto secondEqSymbPos{ rawArgValue.find(delim) };
-            (secondEqSymbPos != rawArgValue.npos) || rawArgValue.empty())
-            return { ParseError::InvalidArgValue, argName, rawArgValue };
-    }
-    VLT_DASSERT((argName == rawArgString && rawArgValue.empty())
-                || (argName.size() < rawArgString.size() && !rawArgValue.empty()));
-
-    return { ParseError::None, argName, rawArgValue };
-}
-
-ParseError parseRawArgValue(const Argument& arg,
-                            const std::string_view& rawArgValue,
-                            ArgValue& argValue)
-{
-    if (arg.defaultValue)
-    {
-        const auto& argDefaultValue{ arg.defaultValue.value() };
-        if (std::holds_alternative<bool>(argDefaultValue))
-        {
-            VLT_ASSERT(false); // flags don't need values from the command line args
-        }
-        else if (std::holds_alternative<long long>(argDefaultValue))
-        {
-            long long argValueLongLong{};
-            const auto convRes
-                = std::from_chars(rawArgValue.begin(), rawArgValue.end(), argValueLongLong);
-
-            if (convRes.ec != std::errc() /* = 0*/)
-                return ParseError::WrongValueType;
-
-            argValue = argValueLongLong;
-        }
-        else if (std::holds_alternative<double>(argDefaultValue))
-        {
-            double argValueDouble{};
-            const auto convRes = std::from_chars(rawArgValue.begin(),
-                                                 rawArgValue.end(),
-
-                                                 argValueDouble);
-            if (convRes.ec != std::errc() /* = 0*/)
-                return ParseError::WrongValueType;
-
-            argValue = argValueDouble;
-        }
-        else // std::string
-        {
-            VLT_DASSERT(std::holds_alternative<std::string>(argDefaultValue));
-            argValue = std::string(rawArgValue);
-        }
-    }
-    else // if arg.defaultValue is NOT set
-    {
-        argValue = std::string(rawArgValue);
-    }
-
-    return ParseError::None;
-}
-
-ParseError validateCommandName(const std::string& commandName)
-{
-    return convertToParseError(Command::validateName(commandName));
-}
-
-ParseError convertToParseError(const ConfigError configErr)
-{
-    switch (configErr)
-    {
-    case ConfigError::None:
-        return ParseError::None;
-
-    case ConfigError::ValueTypeDoesNotMatchArgValueType:
-        return ParseError::WrongValueType;
-
-    case ConfigError::NoArgFoundBySingleDashName:
-        return ParseError::NoArgExistsBySingleDashName;
-
-    case ConfigError::NoArgFoundByDoubleDashName:
-        return ParseError::NoArgExistsBySingleDashName;
-
-    default:
-        return ParseError::InvalidParsingState;
-    }
-}
-} // namespace vli::utils::cli
+} // namespace vli::cli

@@ -1,261 +1,213 @@
 #ifndef UTIL_CLI_H
 #define UTIL_CLI_H
 
-#include <cstddef>
-#include <limits>
+#include "vlt_assert.h"
+#include "vlt_string.h"
+
+#include <array>
+#include <memory>
 #include <optional>
-#include <ostream>
 #include <string>
 #include <unordered_map>
 #include <utility>
-#include <variant>
 #include <vector>
 
-#include "vlt_assert.h"
-
-#define INDICES_FROM_SINGLEDASHNAMEMAP_AND_DOUBLEDASHNAMEMAP_DONT_MATCH                            \
-    "The argument indices in single dash name to argument and double "                             \
-    "dash name to argument maps don't match!"
-
-namespace vlt::utils::cli
+namespace vlt::cli
 {
-using ArgValue = std::variant<bool, long long, double, std::string>;
+constexpr auto neitherShortNorLongNameProvidedErrMsg
+    = "Neither a short name or a long name was provided.";
 
-std::ostream& operator<<(std::ostream& out, const ArgValue& argValue);
+enum class ConfigErrorCode
+{
+    None,
+    ArgNotFound,
+    WrongArgValueType,
+    ArgExists,
+    InvalidArgName,
+    InvalidArgNamePrefix,
+
+    Count
+};
+
+constexpr auto configErrStrings = []() constexpr
+{
+    std::array<const char*, static_cast<std::size_t>(ConfigErrorCode::Count)> a;
+    a[static_cast<std::size_t>(ConfigErrorCode::None)] = "";
+    a[static_cast<std::size_t>(ConfigErrorCode::ArgNotFound)] = "{} not found by: {}.\n";
+    a[static_cast<std::size_t>(ConfigErrorCode::WrongArgValueType)]
+        = "Expected a value of type {}: {}.\n";
+    a[static_cast<std::size_t>(ConfigErrorCode::ArgExists)] = "{} already exists by: {}.\n";
+    a[static_cast<std::size_t>(ConfigErrorCode::InvalidArgName)] = "Invalid argument name: {}.\n";
+    a[static_cast<std::size_t>(ConfigErrorCode::InvalidArgNamePrefix)]
+        = "Invalid argument name prefix: {}.\n";
+
+    return a;
+}();
+
+struct ConfigError
+{
+    ConfigErrorCode code = ConfigErrorCode::None;
+    std::string msg;
+};
+
+template<typename... Ts>
+ConfigError configError(const ConfigErrorCode code, const Ts&... fmtArgs)
+{
+    return ConfigError{ code,
+                        string::fromFormat(configErrStrings[static_cast<std::size_t>(code)],
+                                           fmtArgs...) };
+}
 
 struct Argument
 {
-    // Expected to consist of only 1 character and prefixed by '-'.
-    // Multiple single dash argument can be combined as such `-abc` and they will be interpreted
-    // as
-    // `-a -b -c`.
-    const std::optional<std::string> singleDashName;
-    // Expected to consist of at least 2 characters and prefixed by "--".
-    const std::optional<std::string> doubleDashName;
-    const std::optional<ArgValue> defaultValue;
-    std::optional<ArgValue> value;
+    Argument(std::optional<std::string> shortName, std::optional<std::string> longName);
+    virtual ~Argument() = default;
 
-    bool operator==(const Argument& other) const;
+    const std::optional<std::string> optShortName;
+    const std::optional<std::string> optLongName;
 };
 
-std::ostream& operator<<(std::ostream& out, const Argument& arg);
-
-bool argIsRequired(const Argument& arg);
-bool argIsFlag(const Argument& arg);
-
-enum class [[nodiscard]] ConfigError
+template<typename T>
+struct Option : Argument
 {
-    None,
-    ArgExistsBySingleDashName,
-    ArgExistsByDoubleDashName,
-    NoSingleOrDoubleNameProvided,
-    ArgDefaultValueBoolMustBeFalse,
-    ValueTypeDoesNotMatchArgValueType,
-    NeitherSingleNorDoubleDashNameProvided,
-    NoArgFoundBySingleDashName,
-    NoArgFoundByDoubleDashName,
-    InvalidSingleDashNamePrefix,
-    InvalidDoubleDashNamePrefix,
-    InvalidSingleDashName,
-    InvalidDoubleDashName,
-    InvalidCommandName
-};
-
-enum class [[nodiscard]] ParseError
-{
-    None,
-    NoArgExistsBySingleDashName,
-    NoArgExistsByDoubleDashName,
-    NoSubCommandExistsByName,
-    WrongValueType,
-    InvalidArgName,
-    InvalidArgValue,
-    InvalidCommandName,
-    InvalidParsingState,
-    ArgValueNotProvided,
-    WrongFormat
-};
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// Command
-///
-/// Base class for a command.
-/////////////////////////////////////////////////////////////////////////////////////////
-class Command
-{
-public:
-    // Adds a new argument to the command unless an argument with a matching single dash name or
-    // double dash name has been already added.
-    //
-    // If singleDashName is prefixed with '-', then it will remove the prefix before continuing with
-    // the rest of the logic. However if the singleDashName is prefixed with more than 1 '-', then
-    // it will return an error.
-    //
-    // If doubleDashName is prefixed with "--", then it will remove the prefix before continuing
-    // with the rest of the logic. However, if the doubleDashName is prefixed with only 1 or more
-    // than 2 '-', then it will return an error.
-    //
-    ConfigError addArg(const std::optional<std::string>& singleDashName,
-                       const std::optional<std::string>& doubleDashName,
-                       const std::optional<ArgValue>& defaultValue);
-
-    // If singleDashName is prefixed with '-', then it will remove the prefix before continuing with
-    // the rest of the logic. However if the singleDashName is prefixed with more than 1 '-', then
-    // it will return an error.
-    //
-    // If doubleDashName is prefixed with "--", then it will remove the prefix before continuing
-    // with the rest of the logic. However, if the doubleDashName is prefixed with only 1 or more
-    // than 2 '-', then it will return an error.
-    //
-    // If both the single dash name and double dash name have a non-empty values, then an argument
-    // with matching single dash name and double dash name to the corresponding name parameters, and
-    // no error is returned.
-    //
-    // If only one of the name parameters has a non-empty value, then an argument with with a
-    // matching name to the name parameter with a non-empty value, and no error is returned.
-    //
-    // A proper ConfigError value is returned if none of the name parameter has a non-emtpy value or
-    // no matching argument is found. The Argument value in the return type value is invalid and
-    // should NOT be used.
-    //
-    std::pair<ConfigError, Argument> getArg(const std::optional<std::string>& singleDashName,
-                                            const std::optional<std::string>& doubleDashName) const;
-
-    // If singleDashName is prefixed with '-', then it will remove the prefix before continuing with
-    // the rest of the logic.
-    //
-    // If doubleDashName is prefixed with "--", then it will remove the prefix before continuing
-    // with the rest of the logic.
-    //
-    // Returns an error if
-    // - the singleDashName is prefixed with more than 1 '-', then it will return an error.
-    //
-    // - the doubleDashName is prefixed with only 1 or more than 2 '-', then it will return an
-    //   error.
-    //
-    // - there's no argument already added with a given singleDashName or a doubleDashName.
-    //   If both single dash name and double dash name have non-empty values, then the argument MUST
-    //   have both name values matching the corresponding name parameter values.
-    //
-    // - the underlying ArgValue type doesn't match the existing argument value type.
-    //
-    // Otherwise, sets the argument value and return no error.
-    //
-    ConfigError setArgValue(const std::optional<std::string>& singleDashName,
-                            const std::optional<std::string>& doubleDashName,
-                            const ArgValue& value);
-
-    const std::string& name() const;
-
-    const std::vector<Argument> args() const;
-
-    static ConfigError getTrimmedSingleDashName(const std::string& singleDashName,
-                                                std::string& trimmedSingleDashName,
-                                                const std::size_t startPos = 0);
-
-    static ConfigError getTrimmedDoubleDashName(const std::string& doubleDashName,
-                                                std::string& trimmedDoubleDashName,
-                                                const std::size_t startPos = 0);
-
-    static ConfigError validateName(const std::string& commandName);
-
-protected:
-    Command() = default;
-    Command(const std::string& name)
-        : m_name(name)
+    Option(std::optional<std::string> shortName,
+           std::optional<std::string> longName,
+           std::optional<T> defaultValue = std::nullopt,
+           std::optional<T> userValue = std::nullopt)
+        : Argument(std::move(shortName), std::move(longName))
+        , optDefaultValue(std::move(defaultValue))
+        , optUserValue(std::move(userValue))
     {
     }
 
-    ConfigError getArgIdx(const std::optional<std::string>& singleDashName,
-                          const std::optional<std::string>& doubleDashName,
-                          std::size_t& idx) const;
-
-    std::string m_name;
-    // Contains all the available arguments of the command
-    std::vector<Argument> m_args;
-
-    // Used for faster lookups
-    std::unordered_map<std::string, std::size_t> m_singleDashNameToIdxMap;
-    std::unordered_map<std::string, std::size_t> m_doubleDashNameToIdxMap;
+    const std::optional<T> optDefaultValue;
+    std::optional<T> optUserValue;
 };
 
-std::ostream& operator<<(std::ostream& out, const Command& cmd);
-
-/////////////////////////////////////////////////////////////////////////////////////////
-/// SubCommand
-/////////////////////////////////////////////////////////////////////////////////////////
-class SubCommand : public Command
+struct Flag final : Argument
 {
-public:
-    SubCommand() = default;
-    SubCommand(const std::string& name);
+    Flag(std::optional<std::string> shortName, std::optional<std::string> longName);
+
+    bool isSet = false;
 };
 
-/////////////////////////////////////////////////////////////////////////////////////////
-/// RootCommand
-///
-/// Represents the root/main command or the executable.
-/////////////////////////////////////////////////////////////////////////////////////////
-class RootCommand : public Command
+class Command
 {
 public:
-    RootCommand(const std::string& name);
+    explicit Command(std::string name);
 
-    // Adds a subcommand with a given name and returns a reference to the newly added subcommand
-    // object. If a subcommand with a given name has been already added, then it just returns a
-    // reference to the existing subcommand object.
-    SubCommand& addSubCommand(const std::string& name);
+    template<typename T>
+    ConfigError addOption(std::optional<std::string> const& optShortName,
+                          std::optional<std::string> const& optLongName,
+                          std::optional<T> const& optDefaultValue = std::nullopt,
+                          std::optional<T> const& optUserValue = std::nullopt)
+    {
+        VLT_ASSERT(optShortName || optLongName);
 
-    SubCommand* findSubCommandByName(const std::string& name);
+        if (optShortName)
+        {
+            if (const auto [optionIsFoundByShortName, optionIdx]
+                = findArgIdx(optShortName, std::nullopt);
+                optionIsFoundByShortName)
+            {
+                return configError(ConfigErrorCode::ArgExists,
+                                   "Option",
+                                   (optShortName ? ("short-name: " + optShortName.value()) : ""));
+            }
+        }
+        if (optLongName)
+        {
+            if (const auto [optionIsFoundByLongName, optionIdx]
+                = findArgIdx(std::nullopt, optLongName);
+                optionIsFoundByLongName)
+            {
+                return configError(ConfigErrorCode::ArgExists,
+                                   "Option",
+                                   (optLongName ? ("long-name: " + optLongName.value()) : ""));
+            }
+        }
 
-    friend std::ostream& operator<<(std::ostream& out, const RootCommand& rootCommand);
+        m_args.push_back(
+            std::make_unique<Option<T>>(optShortName, optLongName, optDefaultValue, optUserValue));
+        const auto argIdx = m_args.size() - 1;
+        const Argument* arg = m_args[argIdx].get();
+        if (optShortName)
+            m_mapShortNameToIdx[arg->optShortName.value()] = argIdx;
+        if (optLongName)
+            m_mapLongNameToIdx[arg->optLongName.value()] = argIdx;
+
+        return ConfigError{};
+    }
+
+    template<typename T>
+    ConfigError setOptionValue(std::string const& name /* either short or long name */,
+                               T const& userValue)
+    {
+        auto optionSearchRes = findArgIdx(name, std::nullopt);
+        if (!optionSearchRes.first)
+            // search by the long name if not found by the short name
+            optionSearchRes = findArgIdx(std::nullopt, name);
+        if (!optionSearchRes.first) // if not found either by short name or long name
+            return configError(ConfigErrorCode::ArgNotFound, "Option", "name = " + name);
+
+        auto [err, optionT] = getConcreteOption<T>(optionSearchRes.second);
+        if (err.code != ConfigErrorCode::None)
+            return err;
+
+        optionT->optUserValue = userValue;
+        return ConfigError{};
+    }
+
+    template<typename T>
+    std::pair<ConfigError, Option<T>*> getConcreteOption(const std::size_t optionIdx)
+    {
+        VLT_DASSERT(optionIdx < m_args.size());
+        auto* arg = m_args[optionIdx].get();
+        VLT_ASSERT(arg, "Arguments vector contains null pointer.");
+        if (auto* optionT = dynamic_cast<Option<T>*>(arg))
+            return { ConfigError{ ConfigErrorCode::None, "" }, optionT };
+
+        return { configError(
+                     ConfigErrorCode::WrongArgValueType,
+                     "integer",
+                     "option: "
+                         + (arg->optShortName ? ("short-name: " + arg->optShortName.value()) : "")
+                         + (arg->optLongName ? ("long-name: " + arg->optLongName.value()) : "")),
+                 nullptr };
+    }
+
+    ConfigError addFlag(std::optional<std::string> const& optShortName,
+                        std::optional<std::string> const& optLongName);
+
+    ConfigError setFlag(std::string const& name /* either short or long name */);
+
+    Command& addSubCommand(const std::string& name);
+
+    void logConfigErr(ConfigError const& err);
+
+    static std::pair<ConfigError, std::string> trimDashPrefixes(const std::string& name,
+                                                                bool isShortName);
+
+protected:
+    std::string const m_name;
+    std::vector<std::string> m_configErrMsgs;
+    // Container all the args of the command
+    std::vector<std::unique_ptr<Argument>> m_args;
+    std::unordered_map<std::string, Command> m_subCommands;
+
+    // Used for faster lookups only.
+    // MUST ALWAYS BE SYNCHRONIZED WITH THE m_args!!!
+    std::unordered_map<std::string_view, std::size_t> m_mapShortNameToIdx;
+    std::unordered_map<std::string_view, std::size_t> m_mapLongNameToIdx;
 
 private:
-    // Maps sub command name to SubCommand object.
-    std::unordered_map<std::string, SubCommand> m_subCommands;
+    std::pair<bool, std::size_t> findArgIdx(const std::optional<std::string>& optShortName,
+                                            const std::optional<std::string>& optLongName);
 };
 
-/////////////////////////////////////////////////////////////////////////////////////////
-/// Parsing functions
-/////////////////////////////////////////////////////////////////////////////////////////
-
-// The main parse function. The argc and argv parameters are expected to be the same as the
-// corresponding parameters of the main function
-//
-//     int main(int argc, char** argv);
-//
-ParseError parse(RootCommand& rootCommand, int argc, const char* const* const argv);
-
-// A general command arguments parsing function. It expects the command line argument string list
-// (argv) to include only the argument strings after the given command name. So, whatever the argv
-// array have is what comes after the command name.
-ParseError parseArgs(Command& command, int argc, const char* const* const argv);
-
-// Parses a raw argument string from the command line.
-//
-// Returns an error, an argument name and a string representation of the argument value. If there is
-// no delimeter, such as '=', in the given raw argument string from the command line, then the
-// returned argument value string will be empty. The returned tuple contains the values in this
-// order:
-//
-//     < error, argument_name, argument_value >
-//
-// In case there is an error, the error in the return value will be set to a proper error value and
-// the rest of the values in the return value should not be used.
-std::tuple<ParseError, std::string_view, std::string_view> parseRawCliArgString(
-    const std::string_view& rawArgString);
-
-// Parses a raw argument value string from the command line based on a given argument info that is
-// set during the CLI setup/configuration and sets the given ArgValue value to a parsed value.
-//
-// Returns an error there is a parsing error. Otherwise, no error is returned.
-ParseError parseRawArgValue(const Argument& arg,
-                            const std::string_view& rawArgValue,
-                            ArgValue& argValue);
-
-ParseError validateCommandName(const std::string& commandName);
-
-ParseError convertToParseError(const ConfigError configErr);
-} // namespace vlt::util::cli
+struct Settings
+{
+};
+} // namespace vlt::cli
 
 #endif // UTIL_CLI_H

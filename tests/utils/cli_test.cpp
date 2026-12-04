@@ -1,642 +1,1006 @@
-#include <gtest/gtest.h>
-
 #include "cli.h"
 
-#include <cstdlib>
-#include <iostream>
+#include <gtest/gtest.h>
+
+#include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
-#include <variant>
 
-using namespace vlt::utils::cli;
+// ============================================================================
+// Test utilities
+// ============================================================================
 
-class UtilsCliTest : public testing::Test
+namespace vlt::cli::test
+{
+
+class InspectableCommand : public Command
+{
+public:
+    explicit InspectableCommand(std::string name)
+        : Command(std::move(name))
+    {
+    }
+
+    std::size_t argumentCount() const
+    {
+        return m_args.size();
+    }
+
+    Argument& argumentAt(const std::size_t index)
+    {
+        return *m_args.at(index);
+    }
+
+    const Argument& argumentAt(const std::size_t index) const
+    {
+        return *m_args.at(index);
+    }
+
+    std::optional<std::size_t> shortNameIndex(const std::string_view name) const
+    {
+        const auto it = m_mapShortNameToIdx.find(name);
+
+        if (it == m_mapShortNameToIdx.end())
+            return std::nullopt;
+
+        return it->second;
+    }
+
+    std::optional<std::size_t> longNameIndex(const std::string_view name) const
+    {
+        const auto it = m_mapLongNameToIdx.find(name);
+
+        if (it == m_mapLongNameToIdx.end())
+            return std::nullopt;
+
+        return it->second;
+    }
+
+    std::size_t subCommandCount() const
+    {
+        return m_subCommands.size();
+    }
+
+    std::size_t subCommandBucketCount() const
+    {
+        return m_subCommands.bucket_count();
+    }
+
+    void rehashSubCommands(const std::size_t count)
+    {
+        m_subCommands.rehash(count);
+    }
+
+    const Command* findSubCommand(const std::string& name) const
+    {
+        if (const auto it = m_subCommands.find(name); it != m_subCommands.end())
+            return &it->second;
+
+        return nullptr;
+    }
+
+    const std::vector<std::string>& configErrors() const
+    {
+        return m_configErrMsgs;
+    }
+};
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Argument tests
+// ============================================================================
+
+namespace vlt::cli
+{
+
+TEST(ArgumentTest, StoresShortAndLongNames)
+{
+    // GIVEN
+    const std::optional<std::string> shortName = "-o";
+    const std::optional<std::string> longName = "--output";
+
+    // WHEN
+    Argument arg(shortName, longName);
+
+    // THEN
+    EXPECT_EQ(arg.optShortName, shortName);
+    EXPECT_EQ(arg.optLongName, longName);
+}
+
+TEST(ArgumentTest, SupportsOnlyShortName)
+{
+    // WHEN
+    Argument arg(std::string{ "-o" }, std::nullopt);
+
+    // THEN
+    EXPECT_EQ(arg.optShortName, std::optional<std::string>{ "-o" });
+    EXPECT_EQ(arg.optLongName, std::nullopt);
+}
+
+TEST(ArgumentTest, SupportsOnlyLongName)
+{
+    // WHEN
+    Argument arg(std::nullopt, std::string{ "--output" });
+
+    // THEN
+    EXPECT_EQ(arg.optShortName, std::nullopt);
+    EXPECT_EQ(arg.optLongName, std::optional<std::string>{ "--output" });
+}
+
+// ============================================================================
+// Option tests
+// ============================================================================
+
+TEST(OptionTest, StoresNamesAndValues)
+{
+    // GIVEN
+    constexpr std::optional defaultValue = 10;
+    constexpr std::optional userValue = 20;
+
+    // WHEN
+    const Option option(std::string{ "-o" }, std::string{ "--output" }, defaultValue, userValue);
+
+    // THEN
+    EXPECT_EQ(option.optShortName, std::optional<std::string>{ "-o" });
+    EXPECT_EQ(option.optLongName, std::optional<std::string>{ "--output" });
+    EXPECT_EQ(option.optDefaultValue, defaultValue);
+    EXPECT_EQ(option.optUserValue, userValue);
+}
+
+TEST(OptionTest, SupportsMissingValues)
+{
+    // WHEN
+    const Option<int> option(std::string{ "-o" }, std::string{ "--output" });
+
+    // THEN
+    EXPECT_EQ(option.optDefaultValue, std::nullopt);
+    EXPECT_EQ(option.optUserValue, std::nullopt);
+}
+
+TEST(OptionTest, UserValueCanBeModified)
+{
+    // GIVEN
+    Option option(std::string{ "-o" }, std::string{ "--output" }, std::optional<int>{ 10 });
+
+    // WHEN
+    option.optUserValue = 42;
+
+    // THEN
+    EXPECT_EQ(option.optDefaultValue, std::optional<int>{ 10 });
+    EXPECT_EQ(option.optUserValue, std::optional<int>{ 42 });
+}
+
+// ============================================================================
+// Flag tests
+// ============================================================================
+
+TEST(FlagTest, StoresNamesAndInitializesAsUnset)
+{
+    // WHEN
+    const Flag flag(std::string{ "-v" }, std::string{ "--verbose" });
+
+    // THEN
+    EXPECT_EQ(flag.optShortName, std::optional<std::string>{ "-v" });
+    EXPECT_EQ(flag.optLongName, std::optional<std::string>{ "--verbose" });
+    EXPECT_FALSE(flag.isSet);
+}
+
+} // namespace vlt::cli
+
+// ============================================================================
+// Parameterized Option<T> tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+template<typename T>
+struct OptionTestValues;
+
+template<>
+struct OptionTestValues<int>
+{
+    static int defaultValue()
+    {
+        return 10;
+    }
+    static int userValue()
+    {
+        return 20;
+    }
+};
+
+template<>
+struct OptionTestValues<long long>
+{
+    static long long defaultValue()
+    {
+        return 100LL;
+    }
+    static long long userValue()
+    {
+        return 200LL;
+    }
+};
+
+template<>
+struct OptionTestValues<double>
+{
+    static double defaultValue()
+    {
+        return 1.5;
+    }
+    static double userValue()
+    {
+        return 2.5;
+    }
+};
+
+template<>
+struct OptionTestValues<std::string>
+{
+    static std::string defaultValue()
+    {
+        return "default";
+    }
+    static std::string userValue()
+    {
+        return "user";
+    }
+};
+
+using OptionValueTypes = ::testing::Types<int, long long, double, std::string>;
+
+template<typename T>
+class OptionTypeTest : public ::testing::Test
+{
+protected:
+    InspectableCommand cmd{ "typed-option-test" };
+};
+
+TYPED_TEST_SUITE(OptionTypeTest, OptionValueTypes);
+
+TYPED_TEST(OptionTypeTest, AddOptionSuccessfully)
+{
+    // GIVEN
+    using T = TypeParam;
+
+    constexpr std::string_view shortName = "-o";
+    constexpr std::string_view longName = "--option";
+    const T defaultValue = OptionTestValues<T>::defaultValue();
+    const T userValue = OptionTestValues<T>::userValue();
+
+    // WHEN
+    const ConfigError err = this->cmd.template addOption<T>(std::string{ shortName },
+                                                            std::string{ longName },
+                                                            std::optional<T>{ defaultValue },
+                                                            std::optional<T>{ userValue });
+
+    // THEN
+    ASSERT_EQ(err.code, ConfigErrorCode::None);
+    ASSERT_EQ(this->cmd.argumentCount(), 1U);
+
+    const auto* option = dynamic_cast<const Option<T>*>(&this->cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optShortName, std::optional<std::string>{ shortName });
+    EXPECT_EQ(option->optLongName, std::optional<std::string>{ longName });
+    EXPECT_EQ(option->optDefaultValue, std::optional<T>{ defaultValue });
+    EXPECT_EQ(option->optUserValue, std::optional<T>{ userValue });
+}
+
+TYPED_TEST(OptionTypeTest, AddOptionWithoutValues)
+{
+    constexpr std::string_view shortName = "-o";
+    constexpr std::string_view longName = "--option";
+
+    // WHEN
+    const ConfigError err = this->cmd.template addOption<TypeParam>(std::string{ shortName },
+                                                                    std::string{ longName });
+
+    // THEN
+    ASSERT_EQ(err.code, ConfigErrorCode::None);
+    ASSERT_EQ(this->cmd.argumentCount(), 1U);
+
+    const auto* option = dynamic_cast<const Option<TypeParam>*>(&this->cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optShortName, std::optional<std::string>{ shortName });
+    EXPECT_EQ(option->optLongName, std::optional<std::string>{ longName });
+    EXPECT_EQ(option->optDefaultValue, std::nullopt);
+    EXPECT_EQ(option->optUserValue, std::nullopt);
+}
+
+TYPED_TEST(OptionTypeTest, RegistersNamesInLookupMaps)
+{
+    constexpr std::string_view shortName = "-o";
+    constexpr std::string_view longName = "--option";
+
+    // WHEN
+    const ConfigError err = this->cmd.template addOption<TypeParam>(std::string{ shortName },
+                                                                    std::string{ longName });
+
+    // THEN
+    ASSERT_EQ(err.code, ConfigErrorCode::None);
+
+    EXPECT_EQ(this->cmd.shortNameIndex(shortName), std::optional<std::size_t>{ 0 });
+    EXPECT_EQ(this->cmd.longNameIndex(longName), std::optional<std::size_t>{ 0 });
+}
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Parameterized option-name tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+struct OptionNames
+{
+    std::optional<std::string> shortName;
+    std::optional<std::string> longName;
+};
+
+class OptionNamesTest : public ::testing::TestWithParam<OptionNames>
+{
+protected:
+    InspectableCommand cmd{ "option-name-test" };
+};
+
+TEST_P(OptionNamesTest, AddOptionSuccessfully)
+{
+    // GIVEN
+    const auto& params = GetParam();
+    constexpr auto defaultValue = std::optional{ 10 };
+    constexpr auto userValue = std::optional{ 20 };
+
+    // WHEN
+    const ConfigError err
+        = cmd.addOption<int>(params.shortName, params.longName, defaultValue, userValue);
+
+    // THEN
+    ASSERT_EQ(err.code, ConfigErrorCode::None);
+    ASSERT_EQ(cmd.argumentCount(), 1U);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optShortName, params.shortName);
+    EXPECT_EQ(option->optLongName, params.longName);
+    EXPECT_EQ(option->optDefaultValue, defaultValue);
+    EXPECT_EQ(option->optUserValue, userValue);
+
+    if (params.shortName)
+    {
+        EXPECT_EQ(cmd.shortNameIndex(*params.shortName), std::optional<std::size_t>{ 0 });
+    }
+
+    if (params.longName)
+    {
+        EXPECT_EQ(cmd.longNameIndex(*params.longName), std::optional<std::size_t>{ 0 });
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(ValidOptionNames,
+                         OptionNamesTest,
+                         ::testing::Values(OptionNames{ std::string{ "-o" },
+                                                        std::string{ "--output" } },
+                                           OptionNames{ std::string{ "-o" }, std::nullopt },
+                                           OptionNames{ std::nullopt, std::string{ "--output" } }));
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Command tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+class CommandTest : public ::testing::Test
+{
+protected:
+    InspectableCommand cmd{ "command-test" };
+};
+
+// ----------------------------------------------------------------------------
+// addOption()
+// ----------------------------------------------------------------------------
+
+TEST_F(CommandTest, AddOptionSuccessfully)
+{
+    // WHEN
+    const ConfigError err = cmd.addOption<int>(std::string{ "-o" },
+                                               std::string{ "--output" },
+                                               std::optional<int>{ 10 });
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+    EXPECT_EQ(cmd.argumentCount(), 1U);
+}
+
+TEST_F(CommandTest, AddMultipleOptionsSuccessfully)
+{
+    // WHEN
+    ASSERT_EQ(cmd.addOption<int>("-i", "--input").code, ConfigErrorCode::None);
+
+    ASSERT_EQ(cmd.addOption<std::string>("-o", "--output").code, ConfigErrorCode::None);
+
+    ASSERT_EQ(cmd.addOption<double>("-p", "--precision").code, ConfigErrorCode::None);
+
+    // THEN
+    EXPECT_EQ(cmd.argumentCount(), 3U);
+
+    EXPECT_EQ(cmd.shortNameIndex("-i"), std::optional<std::size_t>{ 0 });
+    EXPECT_EQ(cmd.shortNameIndex("-o"), std::optional<std::size_t>{ 1 });
+    EXPECT_EQ(cmd.shortNameIndex("-p"), std::optional<std::size_t>{ 2 });
+
+    EXPECT_EQ(cmd.longNameIndex("--input"), std::optional<std::size_t>{ 0 });
+    EXPECT_EQ(cmd.longNameIndex("--output"), std::optional<std::size_t>{ 1 });
+    EXPECT_EQ(cmd.longNameIndex("--precision"), std::optional<std::size_t>{ 2 });
+}
+
+TEST_F(CommandTest, AddOptionRejectsDuplicateShortName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.addOption<int>("-o", "--other");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgExists);
+    EXPECT_EQ(cmd.argumentCount(), 1U);
+}
+
+TEST_F(CommandTest, AddOptionRejectsDuplicateLongName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.addOption<int>("-x", "--output");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgExists);
+    EXPECT_EQ(cmd.argumentCount(), 1U);
+}
+
+TEST_F(CommandTest, AddOptionDoesNotModifyExistingOptionOnDuplicate)
+{
+    // GIVEN
+    constexpr auto defaultValue = std::optional{ 10 };
+    constexpr auto userValue = std::optional{ 20 };
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output", defaultValue, userValue).code,
+              ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.addOption<double>("-o", "--another", std::optional{ 1.5 });
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgExists);
+    ASSERT_EQ(cmd.argumentCount(), 1U);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optDefaultValue, defaultValue);
+    EXPECT_EQ(option->optUserValue, userValue);
+}
+
+// ----------------------------------------------------------------------------
+// setOptionValue()
+// ----------------------------------------------------------------------------
+
+TEST_F(CommandTest, SetOptionValueByShortName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output", std::optional<int>{ 10 }).code,
+              ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<int>("-o", 42);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optDefaultValue, std::optional<int>{ 10 });
+    EXPECT_EQ(option->optUserValue, std::optional<int>{ 42 });
+}
+
+TEST_F(CommandTest, SetOptionValueByLongName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output", std::optional<int>{ 10 }).code,
+              ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<int>("--output", 42);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+    EXPECT_EQ(option->optUserValue, std::optional<int>{ 42 });
+}
+
+TEST_F(CommandTest, SetOptionValueWithoutDefaultValue)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<int>("-o", 42);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optDefaultValue, std::nullopt);
+    EXPECT_EQ(option->optUserValue, std::optional<int>{ 42 });
+}
+
+TEST_F(CommandTest, SetOptionValueReturnsArgNotFoundForUnknownName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<int>("--unknown", 42);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgNotFound);
+}
+
+TEST_F(CommandTest, SetOptionValueRejectsWrongValueType)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<double>("--output", 3.14);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::WrongArgValueType);
+
+    const auto* option = dynamic_cast<const Option<int>*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(option, nullptr);
+    EXPECT_EQ(option->optUserValue, std::nullopt);
+}
+
+// ----------------------------------------------------------------------------
+// getConcreteOption<T>()
+// ----------------------------------------------------------------------------
+
+TEST_F(CommandTest, GetConcreteOptionReturnsCorrectType)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output", std::optional<int>{ 10 }).code,
+              ConfigErrorCode::None);
+
+    // WHEN
+    auto [err, option] = cmd.getConcreteOption<int>(0);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+    ASSERT_NE(option, nullptr);
+
+    EXPECT_EQ(option->optDefaultValue, std::optional<int>{ 10 });
+}
+
+TEST_F(CommandTest, GetConcreteOptionRejectsWrongType)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addOption<int>("-o", "--output").code, ConfigErrorCode::None);
+
+    // WHEN
+    auto [err, option] = cmd.getConcreteOption<double>(0);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::WrongArgValueType);
+    EXPECT_EQ(option, nullptr);
+}
+
+TEST_F(CommandTest, GetConcreteOptionRejectsFlag)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    auto [err, option] = cmd.getConcreteOption<int>(0);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::WrongArgValueType);
+    EXPECT_EQ(option, nullptr);
+}
+
+// ----------------------------------------------------------------------------
+// Lookup map lifetime and synchronization
+// ----------------------------------------------------------------------------
+
+TEST_F(CommandTest, LookupMapsRemainValidAfterCallerNamesGoOutOfScope)
+{
+    // GIVEN / WHEN
+    constexpr int optionCount = 100;
+
+    for (int i = 0; i < optionCount; ++i)
+    {
+        // These strings are destroyed at the end of each iteration.
+        const std::string shortName = "-o" + std::to_string(i);
+        const std::string longName = "--option" + std::to_string(i);
+
+        const ConfigError err = cmd.addOption<int>(shortName, longName);
+
+        ASSERT_EQ(err.code, ConfigErrorCode::None);
+    }
+
+    // THEN
+    ASSERT_EQ(cmd.argumentCount(), static_cast<std::size_t>(optionCount));
+
+    for (int i = 0; i < optionCount; ++i)
+    {
+        const std::string shortName = "-o" + std::to_string(i);
+        const std::string longName = "--option" + std::to_string(i);
+
+        EXPECT_EQ(cmd.shortNameIndex(shortName),
+                  std::optional<std::size_t>{ static_cast<std::size_t>(i) });
+
+        EXPECT_EQ(cmd.longNameIndex(longName),
+                  std::optional<std::size_t>{ static_cast<std::size_t>(i) });
+    }
+}
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Flag registration and manipulation tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+class FlagCommandTest : public ::testing::Test
+{
+protected:
+    InspectableCommand cmd{ "flag-test" };
+};
+
+TEST_F(FlagCommandTest, AddFlagSuccessfully)
+{
+    // WHEN
+    const ConfigError err = cmd.addFlag("-v", "--verbose");
+
+    // THEN
+    ASSERT_EQ(err.code, ConfigErrorCode::None);
+    ASSERT_EQ(cmd.argumentCount(), 1U);
+
+    const auto* flag = dynamic_cast<const Flag*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(flag, nullptr);
+
+    EXPECT_EQ(flag->optShortName, std::optional<std::string>{ "-v" });
+    EXPECT_EQ(flag->optLongName, std::optional<std::string>{ "--verbose" });
+    EXPECT_FALSE(flag->isSet);
+}
+
+TEST_F(FlagCommandTest, SetFlagByShortName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setFlag("-v");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+
+    const auto* flag = dynamic_cast<const Flag*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(flag, nullptr);
+    EXPECT_TRUE(flag->isSet);
+}
+
+TEST_F(FlagCommandTest, SetFlagByLongName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setFlag("--verbose");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+
+    const auto* flag = dynamic_cast<const Flag*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(flag, nullptr);
+    EXPECT_TRUE(flag->isSet);
+}
+
+TEST_F(FlagCommandTest, SetFlagIsIdempotent)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    ASSERT_EQ(cmd.setFlag("-v").code, ConfigErrorCode::None);
+
+    const ConfigError secondErr = cmd.setFlag("-v");
+
+    // THEN
+    EXPECT_EQ(secondErr.code, ConfigErrorCode::None);
+
+    const auto* flag = dynamic_cast<const Flag*>(&cmd.argumentAt(0));
+
+    ASSERT_NE(flag, nullptr);
+    EXPECT_TRUE(flag->isSet);
+}
+
+TEST_F(FlagCommandTest, SetFlagReturnsArgNotFoundForUnknownName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setFlag("--unknown");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgNotFound);
+}
+
+TEST_F(FlagCommandTest, AddFlagRejectsDuplicateShortName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.addFlag("-v", "--version");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgExists);
+    EXPECT_EQ(cmd.argumentCount(), 1U);
+}
+
+TEST_F(FlagCommandTest, AddFlagRejectsDuplicateLongName)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.addFlag("-V", "--verbose");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgExists);
+    EXPECT_EQ(cmd.argumentCount(), 1U);
+}
+
+TEST_F(FlagCommandTest, SetOptionValueOnFlagReturnsWrongType)
+{
+    // GIVEN
+    ASSERT_EQ(cmd.addFlag("-v", "--verbose").code, ConfigErrorCode::None);
+
+    // WHEN
+    const ConfigError err = cmd.setOptionValue<int>("--verbose", 10);
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::WrongArgValueType);
+}
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Subcommand tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+class SubCommandTest : public ::testing::Test
+{
+protected:
+    InspectableCommand cmd{ "subcommand-test" };
+};
+
+TEST_F(SubCommandTest, AddSubCommandSuccessfully)
+{
+    // WHEN
+    Command& subCommand = cmd.addSubCommand("build");
+
+    // THEN
+    EXPECT_EQ(cmd.subCommandCount(), 1U);
+    EXPECT_EQ(cmd.findSubCommand("build"), &subCommand);
+}
+
+TEST_F(SubCommandTest, AddMultipleSubCommands)
+{
+    // WHEN
+    Command& build = cmd.addSubCommand("build");
+    Command& clean = cmd.addSubCommand("clean");
+    Command& install = cmd.addSubCommand("install");
+
+    // THEN
+    EXPECT_EQ(cmd.subCommandCount(), 3U);
+
+    EXPECT_EQ(cmd.findSubCommand("build"), &build);
+    EXPECT_EQ(cmd.findSubCommand("clean"), &clean);
+    EXPECT_EQ(cmd.findSubCommand("install"), &install);
+}
+
+TEST_F(SubCommandTest, ReturnedReferenceSurvivesRehash)
+{
+    // GIVEN
+    Command& build = cmd.addSubCommand("build");
+    Command* const originalAddress = &build;
+
+    const std::size_t originalBucketCount = cmd.subCommandBucketCount();
+
+    // WHEN
+    cmd.rehashSubCommands(originalBucketCount + 1000);
+
+    // THEN
+    EXPECT_EQ(&build, originalAddress);
+    EXPECT_EQ(cmd.findSubCommand("build"), originalAddress);
+}
+
+TEST_F(SubCommandTest, NewlyAddedSubCommandsAreFindable)
+{
+    // WHEN
+    for (int i = 0; i < 10; ++i)
+    {
+        cmd.addSubCommand("command-" + std::to_string(i));
+    }
+
+    // THEN
+    EXPECT_EQ(cmd.subCommandCount(), 10U);
+
+    for (int i = 0; i < 10; ++i)
+    {
+        EXPECT_NE(cmd.findSubCommand("command-" + std::to_string(i)), nullptr);
+    }
+}
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Configuration error tests
+// ============================================================================
+
+namespace vlt::cli
+{
+
+TEST(ConfigErrorTest, DefaultConstructionRepresentsNoError)
+{
+    // WHEN
+    const ConfigError err{};
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::None);
+    EXPECT_TRUE(err.msg.empty());
+}
+
+TEST(ConfigErrorTest, CreatesFormattedErrorMessage)
+{
+    // WHEN
+    const ConfigError err = configError(ConfigErrorCode::ArgNotFound, "Option", "--output");
+
+    // THEN
+    EXPECT_EQ(err.code, ConfigErrorCode::ArgNotFound);
+    EXPECT_EQ(err.msg, "Option not found by: --output.\n");
+}
+
+} // namespace vlt::cli
+
+// ============================================================================
+// Configuration error logging tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+TEST(ConfigErrorLoggingTest, LogsSingleError)
+{
+    // GIVEN
+    InspectableCommand cmd{ "logging-test" };
+
+    const ConfigError err{ ConfigErrorCode::InvalidArgName, "Invalid argument name.\n" };
+
+    // WHEN
+    cmd.logConfigErr(err);
+
+    // THEN
+    ASSERT_EQ(cmd.configErrors().size(), 1U);
+    EXPECT_EQ(cmd.configErrors().front(), err.msg);
+}
+
+TEST(ConfigErrorLoggingTest, LogsMultipleErrors)
+{
+    // GIVEN
+    InspectableCommand cmd{ "logging-test" };
+
+    const ConfigError first{ ConfigErrorCode::InvalidArgName, "First error.\n" };
+
+    const ConfigError second{ ConfigErrorCode::InvalidArgNamePrefix, "Second error.\n" };
+
+    // WHEN
+    cmd.logConfigErr(first);
+    cmd.logConfigErr(second);
+
+    // THEN
+    ASSERT_EQ(cmd.configErrors().size(), 2U);
+
+    EXPECT_EQ(cmd.configErrors()[0], first.msg);
+    EXPECT_EQ(cmd.configErrors()[1], second.msg);
+}
+
+} // namespace vlt::cli::test
+
+// ============================================================================
+// Argument name normalization tests
+// ============================================================================
+
+namespace vlt::cli::test
+{
+
+struct TrimPrefixTestParams
+{
+    std::string input;
+    bool isShortName;
+    ConfigErrorCode expectedError;
+    std::string expectedName;
+};
+
+class TrimPrefixTest : public ::testing::TestWithParam<TrimPrefixTestParams>
 {
 };
 
-//////////////////////////////////////////////////////////////////////////////////////////
-/// CLI configuration tests
-//////////////////////////////////////////////////////////////////////////////////////////
-
-TEST(UtilsCliTest, WhenAddExistingArg_ThenReturnArgExistsBySingleDashNameAndNotOverrideArgValues)
+TEST_P(TrimPrefixTest, TrimsOrRejectsPrefix)
 {
-    RootCommand rootCommand("root");
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg("-o1", "--option1", 1);
-    ASSERT_TRUE(err == ConfigError::None);
+    // GIVEN
+    const auto& params = GetParam();
 
-    err = rootCommand.addArg("-o1", std::nullopt, 2);
-    EXPECT_TRUE(err == ConfigError::ArgExistsBySingleDashName);
-    err = ConfigError::None;
-    err = rootCommand.addArg("-o1", "--option1", 2);
-    EXPECT_TRUE(err == ConfigError::ArgExistsBySingleDashName);
-    err = ConfigError::None;
-    err = rootCommand.addArg("-o1", "--option1Diff", 2);
-    EXPECT_TRUE(err == ConfigError::ArgExistsBySingleDashName);
-    err = ConfigError::None;
-    err = rootCommand.addArg(std::nullopt, "--option1", 2);
-    EXPECT_TRUE(err == ConfigError::ArgExistsByDoubleDashName);
-    err = ConfigError::None;
-    err = rootCommand.addArg("-o2", "--option1", 2);
-    EXPECT_TRUE(err == ConfigError::ArgExistsByDoubleDashName);
-}
+    // WHEN
+    auto [err, name] = Command::trimDashPrefixes(params.input, params.isShortName);
 
-// TODO: Parameterize this test
-TEST(UtilsCliTest, WhenAddUniqueArg_ThenReturnNoErrorAndAddArgs)
-{
-    RootCommand rootCommand("root");
-    long long o1Value{ 1 };
-    const std::string o1SingleDashName{ "-o1" };
-    const std::string o1DoubleDashName{ "--option1" };
-    long long o2Value{ 2 };
-    const std::string o2SingleDashName{ "-o2" };
-    const std::string o2DoubleDashName{ "--option2" };
-    long long o3Value{ 3 };
-    const std::string o3SingleDashName{ "-o3" };
-    const std::string o3DoubleDashName{ "--option3" };
-    long long o4Value{ 4 };
-    const std::string o4SingleDashName{ "-o4" };
-    const std::string o4DoubleDashName{ "--option4" };
+    // THEN
+    EXPECT_EQ(err.code, params.expectedError);
 
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg(o1SingleDashName, o1DoubleDashName, o1Value);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o2SingleDashName, o2DoubleDashName, o2Value);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o3SingleDashName, o3DoubleDashName, o3Value);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o4SingleDashName, o4DoubleDashName, o4Value);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    const auto testResOfGetArgForExistgingArg
-        = [&rootCommand](const std::string& singleDashName /* MUST HAVE A NON-EMPTY VALUE */,
-                         const std::string& doubleDashName /* MUST HAVE A NON-EMPTY VALUE */,
-                         const long long expectedDefaultValue)
+    if (err.code == ConfigErrorCode::None)
     {
-        const auto resOfGetArgBySingleDashName{ rootCommand.getArg(singleDashName, std::nullopt) };
-        ASSERT_TRUE(resOfGetArgBySingleDashName.first == ConfigError::None);
-        const auto resOfGetArgByDoubleDashName{ rootCommand.getArg(std::nullopt, doubleDashName) };
-        ASSERT_TRUE(resOfGetArgByDoubleDashName.first == ConfigError::None);
-        const auto resOfGetArgBySingleAndDoubleDashName{ rootCommand.getArg(singleDashName,
-                                                                            doubleDashName) };
-        ASSERT_TRUE(resOfGetArgBySingleAndDoubleDashName.first == ConfigError::None);
-
-        EXPECT_TRUE(resOfGetArgBySingleDashName.second == resOfGetArgByDoubleDashName.second);
-        EXPECT_TRUE(resOfGetArgBySingleDashName.second
-                    == resOfGetArgBySingleAndDoubleDashName.second);
-        EXPECT_TRUE(resOfGetArgByDoubleDashName.second
-                    == resOfGetArgBySingleAndDoubleDashName.second);
-
-        ASSERT_TRUE(resOfGetArgBySingleDashName.second.singleDashName);
-        EXPECT_TRUE(resOfGetArgBySingleDashName.second.singleDashName.value() == singleDashName);
-        ASSERT_TRUE(resOfGetArgBySingleDashName.second.doubleDashName);
-        EXPECT_TRUE(resOfGetArgBySingleDashName.second.doubleDashName.value() == doubleDashName);
-        ASSERT_TRUE(resOfGetArgByDoubleDashName.second.singleDashName);
-        EXPECT_TRUE(resOfGetArgByDoubleDashName.second.singleDashName.value() == singleDashName);
-        ASSERT_TRUE(resOfGetArgByDoubleDashName.second.doubleDashName);
-        EXPECT_TRUE(resOfGetArgByDoubleDashName.second.doubleDashName.value() == doubleDashName);
-        ASSERT_TRUE(resOfGetArgBySingleAndDoubleDashName.second.singleDashName);
-        EXPECT_TRUE(resOfGetArgBySingleAndDoubleDashName.second.singleDashName.value()
-                    == singleDashName);
-        ASSERT_TRUE(resOfGetArgBySingleAndDoubleDashName.second.doubleDashName);
-        EXPECT_TRUE(resOfGetArgBySingleAndDoubleDashName.second.doubleDashName.value()
-                    == doubleDashName);
-
-        ASSERT_TRUE(resOfGetArgBySingleDashName.second.defaultValue);
-        ASSERT_TRUE(std::holds_alternative<long long>(
-            resOfGetArgBySingleDashName.second.defaultValue.value()));
-        ASSERT_TRUE(resOfGetArgByDoubleDashName.second.defaultValue);
-        ASSERT_TRUE(std::holds_alternative<long long>(
-            resOfGetArgByDoubleDashName.second.defaultValue.value()));
-        ASSERT_TRUE(resOfGetArgBySingleAndDoubleDashName.second.defaultValue);
-        ASSERT_TRUE(std::holds_alternative<long long>(
-            resOfGetArgBySingleAndDoubleDashName.second.defaultValue.value()));
-        EXPECT_TRUE(std::get<long long>(resOfGetArgBySingleDashName.second.defaultValue.value())
-                    == expectedDefaultValue);
-        EXPECT_TRUE(std::get<long long>(resOfGetArgByDoubleDashName.second.defaultValue.value())
-                    == expectedDefaultValue);
-        EXPECT_TRUE(
-            std::get<long long>(resOfGetArgBySingleAndDoubleDashName.second.defaultValue.value())
-            == expectedDefaultValue);
-    };
-
-    testResOfGetArgForExistgingArg(o1SingleDashName, o1DoubleDashName, o1Value);
-    testResOfGetArgForExistgingArg(o2SingleDashName, o2DoubleDashName, o2Value);
-    testResOfGetArgForExistgingArg(o3SingleDashName, o3DoubleDashName, o3Value);
-    testResOfGetArgForExistgingArg(o4SingleDashName, o4DoubleDashName, o4Value);
+        EXPECT_EQ(name, params.expectedName);
+    }
 }
 
-TEST(UtilsCliTest, WhenAddSubCommand_ThenAddSubCommandAndReturnCorrectSubCommand)
-{
-    RootCommand rootCommand("root");
-    const std::string subCommand1Name{ "subCmd1" };
-    const std::string subCommand2Name{ "subCmd2" };
-    const std::string subCommand3Name{ "subCmd3" };
-    const std::string subCommand4Name{ "subCmd4" };
+INSTANTIATE_TEST_SUITE_P(
+    NamePrefixes,
+    TrimPrefixTest,
+    ::testing::Values(
+        TrimPrefixTestParams{ "-o", true, ConfigErrorCode::None, "o" },
+        TrimPrefixTestParams{ "--output", false, ConfigErrorCode::None, "output" },
+        TrimPrefixTestParams{ "--output", true, ConfigErrorCode::InvalidArgNamePrefix, "" },
+        TrimPrefixTestParams{ "-output", false, ConfigErrorCode::InvalidArgNamePrefix, "" },
+        TrimPrefixTestParams{ "-o", false, ConfigErrorCode::InvalidArgNamePrefix, "" },
 
-    const SubCommand& subCmd1{ rootCommand.addSubCommand(subCommand1Name) };
-    ASSERT_TRUE(subCmd1.name() == subCommand1Name);
-    const SubCommand& subCmd2{ rootCommand.addSubCommand(subCommand2Name) };
-    ASSERT_TRUE(subCmd2.name() == subCommand2Name);
-    const SubCommand& subCmd3{ rootCommand.addSubCommand(subCommand3Name) };
-    ASSERT_TRUE(subCmd3.name() == subCommand3Name);
-    const SubCommand& subCmd4{ rootCommand.addSubCommand(subCommand4Name) };
-    ASSERT_TRUE(subCmd4.name() == subCommand4Name);
+        // names prefixed with no dashes should be ignored
+        TrimPrefixTestParams{ "output", false, ConfigErrorCode::None, "output" },
+        TrimPrefixTestParams{ "o", false, ConfigErrorCode::None, "o" },
+        TrimPrefixTestParams{ "output", true, ConfigErrorCode::None, "output" },
+        TrimPrefixTestParams{ "o", true, ConfigErrorCode::None, "o" }));
 
-    const SubCommand* subCmd1Ptr{ rootCommand.findSubCommandByName(subCommand1Name) };
-    EXPECT_TRUE(subCmd1.name() == subCmd1Ptr->name());
-    const SubCommand* subCmd2Ptr{ rootCommand.findSubCommandByName(subCommand2Name) };
-    EXPECT_TRUE(subCmd2.name() == subCmd2Ptr->name());
-    const SubCommand* subCmd3Ptr{ rootCommand.findSubCommandByName(subCommand3Name) };
-    EXPECT_TRUE(subCmd3.name() == subCmd3Ptr->name());
-    const SubCommand* subCmd4Ptr{ rootCommand.findSubCommandByName(subCommand4Name) };
-    EXPECT_TRUE(subCmd4.name() == subCmd4Ptr->name());
-}
-
-TEST(UtilsCliTest, WhenSetArgValueOfExistingArg_ThenUpdateTheExistingArgValue)
-{
-    RootCommand rootCommand("root");
-    long long o1DefaultValue{ 1 };
-    long long o1OldValue{ 11 };
-    long long o1NewValue{ 111 };
-    const std::string o1SingleDashName{ "-o1" };
-    const std::string o1DoubleDashName{ "--option1" };
-    long long o2DefaultValue{ 2 };
-    long long o2OldValue{ 22 };
-    long long o2NewValue{ 222 };
-    const std::string o2SingleDashName{ "-o2" };
-    const std::string o2DoubleDashName{ "--option2" };
-    long long o3DefaultValue{ 3 };
-    long long o3OldValue{ 33 };
-    long long o3NewValue{ 333 };
-    const std::string o3SingleDashName{ "-o3" };
-    const std::string o3DoubleDashName{ "--option3" };
-    long long o4DefaultValue{ 4 };
-    long long o4OldValue{ 44 };
-    long long o4NewValue{ 444 };
-    const std::string o4SingleDashName{ "-o4" };
-    const std::string o4DoubleDashName{ "--option4" };
-
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg(o1SingleDashName, o1DoubleDashName, o1DefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o2SingleDashName, o2DoubleDashName, o2DefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o3SingleDashName, o3DoubleDashName, o3DefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(o4SingleDashName, o4DoubleDashName, o4DefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    const auto testArgValueIsUpdated = [&rootCommand](const std::string& singleDashName,
-                                                      const std::string& doubleDashName,
-                                                      const long long defaultValue,
-                                                      const long long oldValue,
-                                                      const long long newValue)
-    {
-        ConfigError errOfSetArgOldValue{ ConfigError::None };
-        errOfSetArgOldValue = rootCommand.setArgValue(singleDashName, doubleDashName, oldValue);
-        ASSERT_TRUE(errOfSetArgOldValue == ConfigError::None);
-
-        const auto [errOfGetArgAfterSetOldValue, oldArg]
-            = rootCommand.getArg(singleDashName, doubleDashName);
-        ASSERT_TRUE(errOfGetArgAfterSetOldValue == ConfigError::None);
-        ASSERT_TRUE(oldArg.singleDashName);
-        ASSERT_TRUE(oldArg.singleDashName.value() == singleDashName);
-        ASSERT_TRUE(oldArg.doubleDashName);
-        ASSERT_TRUE(oldArg.doubleDashName.value() == doubleDashName);
-        ASSERT_TRUE(oldArg.defaultValue);
-        ASSERT_TRUE(std::holds_alternative<long long>(oldArg.defaultValue.value()));
-        ASSERT_TRUE(std::get<long long>(oldArg.defaultValue.value()) == defaultValue);
-        EXPECT_TRUE(std::holds_alternative<long long>(oldArg.value.value()));
-        EXPECT_TRUE(std::get<long long>(oldArg.value.value()) == oldValue);
-
-        ConfigError errOfSetArgNewValue{ ConfigError::None };
-        errOfSetArgNewValue = rootCommand.setArgValue(singleDashName, doubleDashName, newValue);
-        ASSERT_TRUE(errOfSetArgNewValue == ConfigError::None);
-
-        const auto [errOfGetArgAfterSetNewValue, newArg]
-            = rootCommand.getArg(singleDashName, doubleDashName);
-        ASSERT_TRUE(errOfGetArgAfterSetNewValue == ConfigError::None);
-        ASSERT_TRUE(newArg.singleDashName);
-        ASSERT_TRUE(newArg.singleDashName.value() == singleDashName);
-        ASSERT_TRUE(newArg.doubleDashName);
-        ASSERT_TRUE(newArg.doubleDashName.value() == doubleDashName);
-        ASSERT_TRUE(newArg.defaultValue);
-        ASSERT_TRUE(std::holds_alternative<long long>(newArg.defaultValue.value()));
-        ASSERT_TRUE(std::get<long long>(newArg.defaultValue.value()) == defaultValue);
-        EXPECT_TRUE(std::holds_alternative<long long>(newArg.value.value()));
-        EXPECT_TRUE(std::get<long long>(newArg.value.value()) == newValue);
-    };
-
-    testArgValueIsUpdated(o1SingleDashName,
-                          o1DoubleDashName,
-                          o1DefaultValue,
-                          o1OldValue,
-                          o1NewValue);
-
-    testArgValueIsUpdated(o2SingleDashName,
-                          o2DoubleDashName,
-                          o2DefaultValue,
-                          o2OldValue,
-                          o2NewValue);
-
-    testArgValueIsUpdated(o3SingleDashName,
-                          o3DoubleDashName,
-                          o3DefaultValue,
-                          o3OldValue,
-                          o3NewValue);
-
-    testArgValueIsUpdated(o4SingleDashName,
-                          o4DoubleDashName,
-                          o4DefaultValue,
-                          o4OldValue,
-                          o4NewValue);
-}
-
-TEST(UtilsCliTest, WhenGetArgThatHasSingleAndDoubleDashNames_ThenReturnCorrectArgAndNoError)
-{
-    RootCommand rootCommand("root");
-    const std::string argSingleDashName{ "-a" };
-    const std::string argDoubleDashName{ "--arg" };
-    const long long argDefaultValue{ 1 };
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg(argSingleDashName, argDoubleDashName, argDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    const auto [errOfGetArgBySingleAndDoubleDashName, argBySingleAndDoubleDashName]
-        = rootCommand.getArg(argSingleDashName, argDoubleDashName);
-    ASSERT_TRUE(errOfGetArgBySingleAndDoubleDashName == ConfigError::None);
-    const auto [errOfGetArgBySingleDashName, argBySingleDashName]
-        = rootCommand.getArg(argSingleDashName, std::nullopt);
-    ASSERT_TRUE(errOfGetArgBySingleDashName == ConfigError::None);
-    const auto [errOfGetArgByDoubleDashName, argByDoubleDashName]
-        = rootCommand.getArg(std::nullopt, argDoubleDashName);
-    ASSERT_TRUE(errOfGetArgByDoubleDashName == ConfigError::None);
-
-    EXPECT_TRUE(argBySingleDashName == argByDoubleDashName);
-    EXPECT_TRUE(argBySingleDashName == argBySingleAndDoubleDashName);
-    EXPECT_TRUE(argByDoubleDashName == argBySingleAndDoubleDashName);
-}
-
-TEST(UtilsCliTest, WhenGetArgThasHasOnlySingleDashNameBySingleAndDoubleDashName_ThenReturnError)
-{
-    RootCommand rootCommand("root");
-    const std::string argSingleDashName{ "-a" };
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg(argSingleDashName, std::nullopt, 1);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    const auto [errOfGetArgBySingleAndDoubleDashName, invalidArg]
-        = rootCommand.getArg(argSingleDashName, "--arg");
-    EXPECT_TRUE(errOfGetArgBySingleAndDoubleDashName == ConfigError::NoArgFoundByDoubleDashName);
-
-    const auto [errOfGetArgBySingleDashName, arg]
-        = rootCommand.getArg(argSingleDashName, std::nullopt);
-    ASSERT_TRUE(arg.singleDashName);
-    EXPECT_TRUE(arg.singleDashName.value() == argSingleDashName);
-    EXPECT_FALSE(arg.doubleDashName);
-}
-
-TEST(UtilsCliTest, WhenGetArgThasHasOnlyDoubleDashNameBySingleAndDoubleDashName_ThenReturnError)
-{
-    RootCommand rootCommand("root");
-    const std::string argDoubleDashName{ "--arg" };
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg(std::nullopt, argDoubleDashName, 1);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    const auto [errOfGetArgBySingleAndDoubleDashName, invalidArg]
-        = rootCommand.getArg("-a", argDoubleDashName);
-    EXPECT_TRUE(errOfGetArgBySingleAndDoubleDashName == ConfigError::NoArgFoundBySingleDashName);
-
-    const auto [errOfGetArgByDoubleDashName, arg]
-        = rootCommand.getArg(std::nullopt, argDoubleDashName);
-    ASSERT_TRUE(arg.doubleDashName);
-    EXPECT_TRUE(arg.doubleDashName.value() == argDoubleDashName);
-    EXPECT_FALSE(arg.singleDashName);
-}
-
-TEST(UtilsCliTest, WhenAddArgWithSingleDashNamePrefixedWithMoreThan1Dash_ThenReturnError)
-{
-    RootCommand rootCommand("root");
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg("--a", "--arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("--a", std::nullopt, 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("---a", "------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("---a", std::nullopt, 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("----a", "--arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("----a", std::nullopt, 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("---------------------------a", "--arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("---------------------------a", std::nullopt, 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-    err = rootCommand.addArg("---------------------------a", "---------asdf", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidSingleDashNamePrefix);
-}
-
-TEST(UtilsCliTest, WhenAddArgWithDoubleDashNamePrefixedWithMoreThan2Dash_ThenReturnError)
-{
-    RootCommand rootCommand("root");
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg("-a", "---arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg("a", "------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "--------------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "------------------------------------arg", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "---------------------------a", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-    err = rootCommand.addArg(std::nullopt, "---------asdf", 1);
-    EXPECT_TRUE(err == ConfigError::InvalidDoubleDashNamePrefix);
-}
-
-TEST(UtilsCliTest, WhenAddArgFlagWithNonFalseDefaultValue_ThenReturnError)
-{
-    RootCommand rootCommand("root");
-    ConfigError err{ ConfigError::None };
-    err = rootCommand.addArg("-f", std::nullopt, true);
-    EXPECT_TRUE(err == ConfigError::ArgDefaultValueBoolMustBeFalse);
-}
-
-//////////////////////////////////////////////////////////////////////////////////////////
-/// Parsing tests
-//////////////////////////////////////////////////////////////////////////////////////////
-
-TEST(UtilsCliTest, TestParseRootCommandArgs)
-{
-    constexpr const char* rootName = "root";
-
-    constexpr const char* argSingleDashName = "-a";
-    constexpr const char* argDoubleDashName = "--arg";
-    constexpr const char* argDefaultValue = "defaultArgValue";
-    constexpr const char* argRawValue = "argValue";
-
-    constexpr const char* boldSingleDashName = "-b";
-    constexpr const char* boldDoubleDashName = "--bold";
-    const bool boldDefaultValue{ false };
-    constexpr bool boldValue{ true };
-
-    constexpr const char* captionSingleDashName = "-c";
-    constexpr const char* captionDoubleDashName = "--caption";
-    constexpr const char* captionDefaultValue = "defaultCaptionValue";
-    constexpr const char* captionRawValue = "sampleCaption";
-
-    constexpr const char* levelSingleDashName = "-l";
-    constexpr const char* levelDoubleDashName = "--level";
-    const long long levelDefaultValue(0);
-    constexpr const char* levelRawValue = "4";
-    constexpr long long levelValue{ 4 };
-
-    constexpr const char* heightSingleDashName = "-h";
-    constexpr const char* heightDoubleDashName = "--height";
-    const double heightDefaultValue(0.0);
-    constexpr const char* heightRawValue = "45.83";
-    constexpr double heightValue{ 45.83 };
-
-    RootCommand rootCommand(rootName);
-    auto err{ ConfigError::None };
-    err = rootCommand.addArg(argSingleDashName, argDoubleDashName, argDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(boldSingleDashName, boldDoubleDashName, boldDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(captionSingleDashName, captionDoubleDashName, captionDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(levelSingleDashName, levelDoubleDashName, levelDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = rootCommand.addArg(heightSingleDashName, heightDoubleDashName, heightDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    constexpr std::size_t argc{ 10 };
-    constexpr const char* const argv[argc]{ rootName,
-                                            argDoubleDashName,
-                                            argRawValue,
-                                            boldSingleDashName,
-                                            captionSingleDashName,
-                                            captionRawValue,
-                                            levelDoubleDashName,
-                                            levelRawValue,
-                                            heightSingleDashName,
-                                            heightRawValue };
-
-    auto parseErr{ ParseError::None };
-    parseErr = parse(rootCommand, argc, argv);
-    ASSERT_TRUE(parseErr == ParseError::None);
-
-    // ==========================================================================================
-    // After parsing is done
-
-    // arg
-    const auto [errOfGetArgArg, argArg] = rootCommand.getArg(argSingleDashName, argDoubleDashName);
-    ASSERT_TRUE(errOfGetArgArg == ConfigError::None);
-    ASSERT_TRUE(argArg.singleDashName);
-    EXPECT_TRUE(argArg.singleDashName.value() == argSingleDashName);
-    ASSERT_TRUE(argArg.doubleDashName);
-    EXPECT_TRUE(argArg.doubleDashName.value() == argDoubleDashName);
-    ASSERT_TRUE(argArg.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<std::string>(argArg.defaultValue.value()));
-    EXPECT_TRUE(std::get<std::string>(argArg.defaultValue.value()) == argDefaultValue);
-    ASSERT_TRUE(argArg.value);
-    ASSERT_TRUE(std::holds_alternative<std::string>(argArg.value.value()));
-    EXPECT_TRUE(std::get<std::string>(argArg.value.value()) == argRawValue);
-
-    // bold
-    const auto [errOfGetArgBold, argBold]
-        = rootCommand.getArg(boldSingleDashName, boldDoubleDashName);
-    ASSERT_TRUE(errOfGetArgBold == ConfigError::None);
-    ASSERT_TRUE(argBold.singleDashName);
-    EXPECT_TRUE(argBold.singleDashName.value() == boldSingleDashName);
-    ASSERT_TRUE(argBold.doubleDashName);
-    EXPECT_TRUE(argBold.doubleDashName.value() == boldDoubleDashName);
-    ASSERT_TRUE(argBold.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<bool>(argBold.defaultValue.value()));
-    EXPECT_TRUE(std::get<bool>(argBold.defaultValue.value()) == boldDefaultValue);
-    ASSERT_TRUE(argBold.value);
-    ASSERT_TRUE(std::holds_alternative<bool>(argBold.value.value()));
-    EXPECT_TRUE(std::get<bool>(argBold.value.value()) == boldValue);
-
-    // caption
-    const auto [errOfGetArgCaption, argCaption]
-        = rootCommand.getArg(captionSingleDashName, captionDoubleDashName);
-    ASSERT_TRUE(errOfGetArgCaption == ConfigError::None);
-    ASSERT_TRUE(argCaption.singleDashName);
-    EXPECT_TRUE(argCaption.singleDashName.value() == captionSingleDashName);
-    ASSERT_TRUE(argCaption.doubleDashName);
-    EXPECT_TRUE(argCaption.doubleDashName.value() == captionDoubleDashName);
-    ASSERT_TRUE(argCaption.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<std::string>(argCaption.defaultValue.value()));
-    EXPECT_TRUE(std::get<std::string>(argCaption.defaultValue.value()) == captionDefaultValue);
-    ASSERT_TRUE(argCaption.value);
-    ASSERT_TRUE(std::holds_alternative<std::string>(argCaption.value.value()));
-    EXPECT_TRUE(std::get<std::string>(argCaption.value.value()) == captionRawValue);
-
-    // level
-    const auto [errOfGetArgLevel, argLevel]
-        = rootCommand.getArg(levelSingleDashName, levelDoubleDashName);
-    ASSERT_TRUE(errOfGetArgLevel == ConfigError::None);
-    ASSERT_TRUE(argLevel.singleDashName);
-    EXPECT_TRUE(argLevel.singleDashName.value() == levelSingleDashName);
-    ASSERT_TRUE(argLevel.doubleDashName);
-    EXPECT_TRUE(argLevel.doubleDashName.value() == levelDoubleDashName);
-    ASSERT_TRUE(argLevel.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<long long>(argLevel.defaultValue.value()));
-    EXPECT_TRUE(std::get<long long>(argLevel.defaultValue.value()) == levelDefaultValue);
-    ASSERT_TRUE(argLevel.value);
-    ASSERT_TRUE(std::holds_alternative<long long>(argLevel.value.value()));
-    EXPECT_TRUE(std::get<long long>(argLevel.value.value()) == levelValue);
-
-    // height
-    const auto [errOfGetArgHeight, argHeight]
-        = rootCommand.getArg(heightSingleDashName, heightDoubleDashName);
-    ASSERT_TRUE(errOfGetArgHeight == ConfigError::None);
-    ASSERT_TRUE(argHeight.singleDashName);
-    EXPECT_TRUE(argHeight.singleDashName.value() == heightSingleDashName);
-    ASSERT_TRUE(argHeight.doubleDashName);
-    EXPECT_TRUE(argHeight.doubleDashName.value() == heightDoubleDashName);
-    ASSERT_TRUE(argHeight.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<double>(argHeight.defaultValue.value()));
-    EXPECT_TRUE(std::get<double>(argHeight.defaultValue.value()) == heightDefaultValue);
-    ASSERT_TRUE(argHeight.value);
-    ASSERT_TRUE(std::holds_alternative<double>(argHeight.value.value()));
-    EXPECT_TRUE(std::get<double>(argHeight.value.value()) == heightValue);
-}
-
-TEST(UtilsCliTest, TestParseSubCommandArgs)
-{
-    constexpr const char* rootName = "root";
-    constexpr const char* outputSingleDashName = "-o";
-    constexpr const char* outputDoubleDashName = "--output";
-
-    constexpr const char* listCommandName = "list";
-    // all
-    constexpr const char* allSingleDashName{ "-a" };
-    constexpr const char* allDoubleDashName{ "--all" };
-    constexpr bool allDefaultValue{ false };
-    constexpr bool allValue{ true };
-    // filter
-    constexpr const char* filterSingleDashName{ "-f" };
-    constexpr const char* filterDoubleDashName{ "--filter" };
-    constexpr const char* filterRawValue{ "*.cpp" };
-    // verbose
-    constexpr const char* verboseSingleDashName{ "-v" };
-    constexpr const char* verboseDoubleDashName{ "--verbose" };
-    constexpr bool verboseDefaultValue{ false };
-    constexpr bool verboseValue{ true };
-    // pageSize
-    constexpr const char* pageSizeSingleDashName{ "-p" };
-    constexpr const char* pageSizeDoubleDashName{ "--page-size" };
-    constexpr const char* pageSizeRawValue{ "20" };
-    const long long pageSizeDefaultValue{ 10 };
-    const long long pageSizeValue{ 20 };
-
-    RootCommand rootCommand(rootName);
-    auto err{ ConfigError::None };
-    err = rootCommand.addArg(outputSingleDashName, outputDoubleDashName, std::nullopt);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    auto& listSubCommand{ rootCommand.addSubCommand(listCommandName) };
-    err = listSubCommand.addArg(allSingleDashName, allDoubleDashName, false);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = listSubCommand.addArg(filterSingleDashName, filterDoubleDashName, std::nullopt);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = listSubCommand.addArg(verboseSingleDashName, verboseDoubleDashName, false);
-    ASSERT_TRUE(err == ConfigError::None);
-    err = listSubCommand.addArg(pageSizeSingleDashName,
-                                pageSizeDoubleDashName,
-                                pageSizeDefaultValue);
-    ASSERT_TRUE(err == ConfigError::None);
-
-    constexpr std::size_t argc{ 8 };
-    constexpr const char* const argv[argc]{ rootName,
-                                            listCommandName,
-                                            allSingleDashName,
-                                            verboseDoubleDashName,
-                                            filterSingleDashName,
-                                            filterRawValue,
-                                            pageSizeDoubleDashName,
-                                            pageSizeRawValue };
-
-    auto parseErr{ ParseError::None };
-    parseErr = parse(rootCommand, argc, argv);
-    ASSERT_TRUE(parseErr == ParseError::None);
-
-    // ==========================================================================================
-    // After parsing is done
-
-    const auto* listCommand{ rootCommand.findSubCommandByName(listCommandName) };
-    ASSERT_TRUE(listCommand);
-
-    // all
-    const auto [errOfGetArgAll, argAll] = listCommand->getArg(allSingleDashName, allDoubleDashName);
-    ASSERT_TRUE(errOfGetArgAll == ConfigError::None);
-    ASSERT_TRUE(argAll.singleDashName);
-    EXPECT_TRUE(argAll.singleDashName.value() == allSingleDashName);
-    ASSERT_TRUE(argAll.doubleDashName);
-    EXPECT_TRUE(argAll.doubleDashName.value() == allDoubleDashName);
-    ASSERT_TRUE(argAll.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<bool>(argAll.defaultValue.value()));
-    EXPECT_TRUE(std::get<bool>(argAll.defaultValue.value()) == allDefaultValue);
-    ASSERT_TRUE(argAll.value);
-    ASSERT_TRUE(std::holds_alternative<bool>(argAll.value.value()));
-    EXPECT_TRUE(std::get<bool>(argAll.value.value()) == allValue);
-
-    // verbose
-    const auto [errOfGetArgVerbose, argVerbose]
-        = listCommand->getArg(verboseSingleDashName, verboseDoubleDashName);
-    ASSERT_TRUE(errOfGetArgVerbose == ConfigError::None);
-    ASSERT_TRUE(argVerbose.singleDashName);
-    EXPECT_TRUE(argVerbose.singleDashName.value() == verboseSingleDashName);
-    ASSERT_TRUE(argVerbose.doubleDashName);
-    EXPECT_TRUE(argVerbose.doubleDashName.value() == verboseDoubleDashName);
-    ASSERT_TRUE(argVerbose.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<bool>(argVerbose.defaultValue.value()));
-    EXPECT_TRUE(std::get<bool>(argVerbose.defaultValue.value()) == verboseDefaultValue);
-    ASSERT_TRUE(argVerbose.value);
-    ASSERT_TRUE(std::holds_alternative<bool>(argVerbose.value.value()));
-    EXPECT_TRUE(std::get<bool>(argVerbose.value.value()) == verboseValue);
-
-    // filter
-    const auto [errOfGetArgFilter, argFilter]
-        = listCommand->getArg(filterSingleDashName, filterDoubleDashName);
-    ASSERT_TRUE(errOfGetArgFilter == ConfigError::None);
-    ASSERT_TRUE(argFilter.singleDashName);
-    EXPECT_TRUE(argFilter.singleDashName.value() == filterSingleDashName);
-    ASSERT_TRUE(argFilter.doubleDashName);
-    EXPECT_TRUE(argFilter.doubleDashName.value() == filterDoubleDashName);
-    ASSERT_TRUE(!(argFilter.defaultValue));
-    ASSERT_TRUE(argFilter.value);
-    ASSERT_TRUE(std::holds_alternative<std::string>(argFilter.value.value()));
-    EXPECT_TRUE(std::get<std::string>(argFilter.value.value()) == filterRawValue);
-
-    // pageSize
-    const auto [errOfGetArgPageSize, argPageSize]
-        = listCommand->getArg(pageSizeSingleDashName, pageSizeDoubleDashName);
-    ASSERT_TRUE(errOfGetArgPageSize == ConfigError::None);
-    ASSERT_TRUE(argPageSize.singleDashName);
-    EXPECT_TRUE(argPageSize.singleDashName.value() == pageSizeSingleDashName);
-    ASSERT_TRUE(argPageSize.doubleDashName);
-    EXPECT_TRUE(argPageSize.doubleDashName.value() == pageSizeDoubleDashName);
-    ASSERT_TRUE(argPageSize.defaultValue);
-    ASSERT_TRUE(std::holds_alternative<long long>(argPageSize.defaultValue.value()));
-    EXPECT_TRUE(std::get<long long>(argPageSize.defaultValue.value()) == pageSizeDefaultValue);
-    ASSERT_TRUE(argPageSize.value);
-    ASSERT_TRUE(std::holds_alternative<long long>(argPageSize.value.value()));
-    EXPECT_TRUE(std::get<long long>(argPageSize.value.value()) == pageSizeValue);
-}
-
-// TODO: Test sub command name validation
-//
-// TODO: Test final verification after the command line argument string array parsing is done (for
-//       instance, verifying the required arguments have their values set, all arguments have either
-//       a default value or a value set by the command line, etc.).
+} // namespace vlt::cli::test
