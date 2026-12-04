@@ -103,7 +103,7 @@ TEST(ArgumentTest, StoresShortAndLongNames)
     const std::optional<std::string> longName = "--output";
 
     // WHEN
-    Argument arg(shortName, longName);
+    const Argument arg(shortName, longName);
 
     // THEN
     EXPECT_EQ(arg.optShortName, shortName);
@@ -113,7 +113,7 @@ TEST(ArgumentTest, StoresShortAndLongNames)
 TEST(ArgumentTest, SupportsOnlyShortName)
 {
     // WHEN
-    Argument arg(std::string{ "-o" }, std::nullopt);
+    const Argument arg(std::string{ "-o" }, std::nullopt);
 
     // THEN
     EXPECT_EQ(arg.optShortName, std::optional<std::string>{ "-o" });
@@ -123,7 +123,7 @@ TEST(ArgumentTest, SupportsOnlyShortName)
 TEST(ArgumentTest, SupportsOnlyLongName)
 {
     // WHEN
-    Argument arg(std::nullopt, std::string{ "--output" });
+    const Argument arg(std::nullopt, std::string{ "--output" });
 
     // THEN
     EXPECT_EQ(arg.optShortName, std::nullopt);
