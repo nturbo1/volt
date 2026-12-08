@@ -1,0 +1,11 @@
+add_library(frontend
+    bytesSource.cpp
+)
+target_link_libraries(frontend
+        PUBLIC
+        compiler_warnings
+)
+target_include_directories(frontend
+        PUBLIC
+        ${PROJECT_INCLUDE_DIR}
+)

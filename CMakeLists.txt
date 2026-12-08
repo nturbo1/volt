@@ -7,4 +7,5 @@ include(cmake/configs.cmake)
 add_executable(cc cc.cpp)
 
 add_subdirectory(utils)
-target_link_libraries(cc utils)
+add_subdirectory(frontend)
+target_link_libraries(cc utils frontend)
