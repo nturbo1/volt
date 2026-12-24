@@ -9,7 +9,6 @@ target_include_directories(exectests
     PUBLIC
     "${DEPENDENCIES_DIR}/googletest-1.18.0/googletest/include"
     "${DEPENDENCIES_DIR}/googletest-1.18.0/googlemock/include"
-    "${CMAKE_SOURCE_DIR}/utils"
 )
 
 target_link_libraries(exectests

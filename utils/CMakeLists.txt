@@ -1,12 +1,12 @@
 add_library(utils
-    cli.cpp
-    vlt_string.cpp
+        cli.cpp
+        vlt_string.cpp
 )
 target_link_libraries(utils
     PUBLIC
-    compiler_warnings
+    compilerOptions
 )
 target_include_directories(utils
     PUBLIC
-    ${PROJECT_INCLUDE_DIR}
+    "${CMAKE_SOURCE_DIR}/utils/include"
 )
