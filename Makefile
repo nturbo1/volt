@@ -16,10 +16,10 @@ clean:
 test-debug:
 	@cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 	@cmake --build build --target exectests
-	@./build/tests/exectests
+	@./build/exectests
 
 test:
 	@cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 	@cmake --build build --target exectests
-	@./build/tests/exectests
+	@./build/exectests
 #	@cd ./build && ctest --rerun-failed --output-on-failure

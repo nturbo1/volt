@@ -1,4 +1,4 @@
-#include "cli.h"
+#include "utils/cli.h"
 
 #include <gtest/gtest.h>
 

@@ -10,3 +10,5 @@ target_link_libraries(C
         utils
         compilerOptions
 )
+
+add_subdirectory(tests)

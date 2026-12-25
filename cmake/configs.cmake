@@ -39,6 +39,4 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_BINARY_DIR}/_deps/googletest-build"
         EXCLUDE_FROM_ALL
     )
-
-    add_subdirectory(tests EXCLUDE_FROM_ALL)
 endif()

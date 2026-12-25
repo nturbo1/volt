@@ -10,3 +10,5 @@ target_include_directories(utils
     PUBLIC
     "${CMAKE_SOURCE_DIR}/utils/include"
 )
+
+add_subdirectory(tests)
