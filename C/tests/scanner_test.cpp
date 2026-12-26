@@ -1,6 +1,49 @@
+#include "C/scanner.h"
+#include "C/token.h"
 #include "gtest/gtest.h"
 
-TEST(ScannerTest, scanKeywordsCorrectly)
+#include <array>
+#include <filesystem>
+#include <span>
+
+using namespace vlt;
+
+TEST(ScannerTest, shouldScanKeywordsCorrectly)
 {
-    ASSERT_TRUE(true);
+    constexpr std::array allKwTokenKinds{
+        TokenKind::kwConst,    TokenKind::kwIf,         TokenKind::kwElse,   TokenKind::kwFor,
+        TokenKind::kwBreak,    TokenKind::kwContinue,   TokenKind::kwGoto,   TokenKind::kwReturn,
+        TokenKind::kwStruct,   TokenKind::kwUnion,      TokenKind::kwEnum,   TokenKind::kwSwitch,
+        TokenKind::kwCase,     TokenKind::kwDefault,    TokenKind::kwWhile,  TokenKind::kwDo,
+        TokenKind::kwVoid,     TokenKind::kwStatic,     TokenKind::kwExtern, TokenKind::kwRegister,
+        TokenKind::kwSigned,   TokenKind::kwUnsigned,   TokenKind::kwSizeof, TokenKind::kwTypedef,
+        TokenKind::kwVolatile, TokenKind::kwAuto,       TokenKind::kwInline, TokenKind::kwRestrict,
+        TokenKind::kw_Complex, TokenKind::kw_Imaginary, TokenKind::kw_Bool,  TokenKind::kwChar,
+        TokenKind::kwShort,    TokenKind::kwInt,        TokenKind::kwLong,   TokenKind::kwFloat,
+        TokenKind::kwDouble
+    };
+    constexpr auto bytesSize = 239; // exclude the null-terminator
+    constexpr std::span bytes(
+        "const if else for break continue goto return struct union enum switch case default "
+        "while do void static extern register signed unsigned sizeof typedef volatile auto "
+        "inline restrict _Complex _Imaginary _Bool char short int long float double",
+        bytesSize);
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < allKwTokenKinds.size(); iToken++)
+    {
+        const auto [actualTokenKind, offset] = scanner.scan();
+        const auto expectedTokenKind = allKwTokenKinds[iToken];
+        EXPECT_EQ(actualTokenKind, expectedTokenKind);
+    }
+
+    // Test the end of the file
+    const auto [tokenKind, offset] = scanner.scan();
+    EXPECT_EQ(tokenKind, TokenKind::Eof);
 }

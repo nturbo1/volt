@@ -64,6 +64,22 @@ ParserDiagnostic::ParserDiagnostic(Source::Location loc, std::string msg, const 
 {
 }
 
+std::string ParserDiagnostic::formatMsg(Kind diagnosticKind, const std::string& msg)
+{
+    VLT_ASSERT("Not Implemented!");
+    // TODO: JUST TO SILENCE THE COMPILER FOR NOW! REMOVE LATER!!!
+    std::cout << static_cast<U32>(diagnosticKind) << msg;
+    return "";
+}
+
+Diagnostic::Severity ParserDiagnostic::getSeverity(Kind diagnosticKind)
+{
+    VLT_ASSERT("Not Implemented!");
+    // TODO: JUST TO SILENCE THE COMPILER FOR NOW! REMOVE LATER!!!
+    std::cout << static_cast<U32>(diagnosticKind);
+    return Severity::Error;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 /// SemanticDiagnostic
 //////////////////////////////////////////////////////////////////////////////
@@ -71,6 +87,26 @@ SemanticDiagnostic::SemanticDiagnostic(Source::Location loc, std::string msg, co
     : Diagnostic(std::move(loc), std::move(msg), sev)
 {
 }
+
+std::string SemanticDiagnostic::formatMsg(Kind diagnosticKind, const std::string& msg)
+{
+    VLT_ASSERT("Not Implemented!");
+    // TODO: JUST TO SILENCE THE COMPILER FOR NOW! REMOVE LATER!!!
+    std::cout << static_cast<U32>(diagnosticKind) << msg;
+    return "";
+}
+
+Diagnostic::Severity SemanticDiagnostic::getSeverity(Kind diagnosticKind)
+{
+    VLT_ASSERT("Not Implemented!");
+    // TODO: JUST TO SILENCE THE COMPILER FOR NOW! REMOVE LATER!!!
+    std::cout << static_cast<U32>(diagnosticKind);
+    return Severity::Error;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+/// DiagnosticEngine
+//////////////////////////////////////////////////////////////////////////////
 
 DiagnosticEngine::DiagnosticEngine(const U32 maxErrorCount)
     : m_maxErrorCount(maxErrorCount)

@@ -7,7 +7,7 @@
 
 namespace vlt
 {
-const char* StringPool::intern(std::string_view str)
+const char* StringPool::intern(const std::string_view str)
 {
     if (str.empty())
         return nullptr;

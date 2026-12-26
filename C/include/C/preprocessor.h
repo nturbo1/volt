@@ -7,6 +7,9 @@
 #include "scanner.h"
 #include "token.h"
 
+#include <optional>
+#include <string_view>
+
 namespace vlt
 {
 class Preprocessor
@@ -33,7 +36,22 @@ public:
     };
 
 private:
-    std::vector<Scanner> m_scannerStack;
+    struct ScannerContext
+    {
+        ScannerContext(Scanner s,
+                       const Source::File& f,
+                       NewLineHandler newLineHandler,
+                       IdentHandler identHandler,
+                       DiagnosticHandler diagHandler);
+
+        Scanner scanner;
+        const Source::File& file;
+        NewLineHandler handleNewLine;
+        IdentHandler handleIdent;
+        DiagnosticHandler handleDiagnostic;
+    };
+
+    std::vector<ScannerContext> m_scannerStack;
     Source& m_src;
     DiagnosticEngine& m_diagEngine;
     IdentTable& m_identTable;

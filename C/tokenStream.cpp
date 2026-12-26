@@ -1,4 +1,4 @@
-#include "tokenStream.h"
+#include "include/C/tokenStream.h"
 
 namespace vlt
 {

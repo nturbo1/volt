@@ -10,5 +10,9 @@ target_link_libraries(C
         utils
         compilerOptions
 )
+target_include_directories(C
+        PUBLIC
+        include
+)
 
 add_subdirectory(tests)

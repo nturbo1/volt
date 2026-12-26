@@ -10,40 +10,58 @@
 #include "utils/vlt_string.h"
 
 #include <functional>
+#include <string_view>
 #include <unordered_map>
 
 namespace vlt
 {
+using IdentHandler = std::function<void(std::string_view ident)>;
+using NewLineHandler = std::function<void(U32 lineStartOffset)>;
+
+struct DiagnosticHandler
+{
+    void operator()(LexerDiagnostic::Kind diagnosticKind,
+                    U32 localOffset,
+                    const std::optional<std::string>& optMsg = std::nullopt) const;
+
+    std::function<
+        void(LexerDiagnostic::Kind diagnosticKind, U32 localOffset, const std::string& msg)>
+        fn;
+};
+
 class Scanner
 {
 public:
-    Scanner(Source::File& srcFile, IdentTable& identTable, DiagnosticEngine& diagEngine);
+    Scanner(std::span<const char> bytes,
+            const NewLineHandler& newLineHandler,
+            const IdentHandler& identHandler,
+            const DiagnosticHandler& diagHandler);
 
-    Token scan();
+    std::pair<TokenKind, U32> scan();
 
 private:
     [[nodiscard]] char peek() const;
     [[nodiscard]] char peek2() const;
     void advance();
-    [[nodiscard]] inline U32 getGlobalSourceOffset(U32 localOffset) const;
 
-    Token scanIdentifier();
-    Token scanInt();
-    Token scanNumber();
-    Token scanOctal();
-    Token scanHex();
-    Token scanDecimal();
-    Token scanFloat();
-    Token scanComment(bool multiLine);
+    std::pair<TokenKind, U32 /*local offset*/> scanIdentifier();
+    std::pair<TokenKind, U32 /*local offset*/> scanInt();
+    std::pair<TokenKind, U32 /*local offset*/> scanNumber();
+    std::pair<TokenKind, U32 /*local offset*/> scanOctal();
+    std::pair<TokenKind, U32 /*local offset*/> scanHex();
+    std::pair<TokenKind, U32 /*local offset*/> scanDecimal();
+    std::pair<TokenKind, U32 /*local offset*/> scanFloat();
+    std::pair<TokenKind, U32 /*local offset*/> scanComment(bool multiLine);
     void skipWhitespace();
     void skipIf(const std::function<bool(char)>& predicate);
     void skipIf(const std::function<bool(char, char)>& predicate);
 
     void recover(LexerDiagnostic::Kind diagnosticKind, TokenKind tokenKind);
 
-    Source::File& m_srcFile;
-    IdentTable& m_identTable;
-    DiagnosticEngine& m_diagEngine;
+    const std::span<const char> m_bytes;
+    const NewLineHandler& m_handleNewLine;
+    const IdentHandler& m_handleIdent;
+    const DiagnosticHandler& m_handleDiagnostic;
     /// @brief Represents current character byte position.
     /// @note You should use the `peek()`, `advance()` functions to traverse through the bytes
     ///       source instead of directly manipulating the position.

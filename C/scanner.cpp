@@ -1,7 +1,6 @@
-#include "scanner.h"
+#include "include/C/scanner.h"
 
-#include "base/source.h"
-#include "token.h"
+#include "include/C/token.h"
 #include "utils/vlt_assert.h"
 #include "utils/vlt_int.h"
 #include "utils/vlt_string.h"
@@ -11,17 +10,29 @@
 
 namespace vlt
 {
-Scanner::Scanner(Source::File& srcFile, IdentTable& identTable, DiagnosticEngine& diagEngine)
-    : m_srcFile(srcFile)
-    , m_identTable(identTable)
-    , m_diagEngine(diagEngine)
+void DiagnosticHandler::operator()(LexerDiagnostic::Kind diagnosticKind,
+                                   U32 localOffset,
+                                   const std::optional<std::string>& optMsg) const
+{
+    if (fn)
+        fn(diagnosticKind, localOffset, optMsg ? *optMsg : "");
+}
+
+Scanner::Scanner(const std::span<const char> bytes,
+                 const NewLineHandler& newLineHandler,
+                 const IdentHandler& identHandler,
+                 const DiagnosticHandler& diagHandler)
+    : m_bytes(bytes)
+    , m_handleNewLine(newLineHandler)
+    , m_handleIdent(identHandler)
+    , m_handleDiagnostic(diagHandler)
 {
 }
 
-Token Scanner::scan()
+std::pair<TokenKind, U32> Scanner::scan()
 {
     skipWhitespace();
-    const auto offset = getGlobalSourceOffset(m_pos);
+    const auto offset = m_pos;
     char ch = peek();
     if (ch == -1)
         return { TokenKind::Eof, offset };
@@ -74,8 +85,8 @@ Token Scanner::scan()
             }
             else
             {
-                m_diagEngine.handle(LexerDiagnostic::Kind::InvalidIdent, offset, "..");
-                tokenKind = TokenKind::Ident;
+                m_handleDiagnostic(LexerDiagnostic::Kind::InvalidIdent, offset, "..");
+                tokenKind = TokenKind::Error;
             }
         }
         else
@@ -324,50 +335,54 @@ Token Scanner::scan()
 
 char Scanner::peek() const
 {
-    return m_srcFile.bytes[m_pos];
+    const auto bytesSize{ m_bytes.size() };
+    VLT_DASSERT(bytesSize <= static_cast<std::size_t>(std::numeric_limits<U32>::max()));
+    VLT_DASSERT(m_pos <= static_cast<U32>(bytesSize));
+    if (m_pos == bytesSize)
+        return -1;
+
+    return m_bytes[m_pos];
 }
 
 char Scanner::peek2() const
 {
-    if (m_pos < m_srcFile.size - 1)
-        return m_srcFile.bytes[m_pos + 1];
+    const auto bytesSize{ m_bytes.size() };
+    VLT_DASSERT(bytesSize <= static_cast<std::size_t>(std::numeric_limits<U32>::max()));
+    if (m_pos < static_cast<U32>(bytesSize) - 1)
+        return m_bytes[m_pos + 1];
 
     return -1;
 }
 
 void Scanner::advance()
 {
-    if (m_pos < m_srcFile.size - 1)
+    const auto bytesSize{ m_bytes.size() };
+    VLT_DASSERT(bytesSize <= static_cast<std::size_t>(std::numeric_limits<U32>::max()));
+    if (m_pos == bytesSize)
+        return;
+
+    U32 posIncrement{ 1 };
+    if (isNewLineUnix(peek()))
     {
-        U32 posIncrement{ 1 };
-        if (isNewLineUnix(peek()))
-        {
-            posIncrement = 1;
-            m_srcFile.lineOffsets.insert(m_pos + posIncrement);
-        }
-        if (isNewLineWindows(peek(), peek2()))
-        {
-            posIncrement = 2;
-            m_srcFile.lineOffsets.insert(m_pos + posIncrement);
-        }
-
-        m_pos += posIncrement;
+        posIncrement = 1;
+        m_handleNewLine(m_pos + posIncrement);
     }
+    if (isNewLineWindows(peek(), peek2()))
+    {
+        posIncrement = 2;
+        m_handleNewLine(m_pos + posIncrement);
+    }
+    m_pos += posIncrement;
 }
 
-U32 Scanner::getGlobalSourceOffset(const U32 localOffset) const
+std::pair<TokenKind, U32> Scanner::scanIdentifier()
 {
-    return m_srcFile.startOffset + localOffset;
-}
-
-Token Scanner::scanIdentifier()
-{
-    const auto offset = getGlobalSourceOffset(m_pos);
+    const auto offset = m_pos;
     auto ch = peek();
     if (!isAlpha(ch) && ch != '_')
     {
-        m_diagEngine.handle(LexerDiagnostic::Kind::InvalidIdent, offset);
-        return { TokenKind::Ident, offset };
+        m_handleDiagnostic(LexerDiagnostic::Kind::InvalidIdent, offset);
+        return { TokenKind::Error, offset };
     }
 
     std::string ident;
@@ -392,12 +407,15 @@ Token Scanner::scanIdentifier()
     }
 
     VLT_DASSERT(tokenKind != TokenKind::None);
+    if (tokenKind == TokenKind::Ident)
+        m_handleIdent(ident);
+
     return { tokenKind, offset };
 }
 
-Token Scanner::scanNumber()
+std::pair<TokenKind, U32> Scanner::scanNumber()
 {
-    const auto offset = getGlobalSourceOffset(m_pos);
+    const auto offset = m_pos;
     switch (auto ch = peek())
     {
     case '0':
@@ -416,9 +434,10 @@ Token Scanner::scanNumber()
             auto tokenKind = TokenKind::IntLit;
             if (isDecimalDigit(ch))
             {
-                m_diagEngine.handle(LexerDiagnostic::Kind::InvalidDecimalLit,
-                                    offset,
-                                    "leading zeros are not permitted on decimal integer literals");
+                m_handleDiagnostic(LexerDiagnostic::Kind::InvalidDecimalLit,
+                                   offset,
+                                   "leading zeros are not permitted on decimal integer literals");
+                tokenKind = TokenKind::Error;
             }
 
             return { tokenKind, offset };
@@ -438,24 +457,24 @@ Token Scanner::scanNumber()
     }
 }
 
-Token Scanner::scanInt()
+std::pair<TokenKind, U32> Scanner::scanInt()
 {
     VLT_ASSERT(false, "Not implemented yet :(");
 }
 
-Token Scanner::scanOctal()
+std::pair<TokenKind, U32> Scanner::scanOctal()
 {
     VLT_ASSERT(false, "Not implemented yet :(");
 }
 
-Token Scanner::scanHex()
+std::pair<TokenKind, U32> Scanner::scanHex()
 {
     VLT_ASSERT(false, "Not implemented yet :(");
 }
 
-Token Scanner::scanDecimal()
+std::pair<TokenKind, U32> Scanner::scanDecimal()
 {
-    const auto offset = getGlobalSourceOffset(m_pos);
+    const auto offset = m_pos;
     auto ch = peek();
     if (!isDecimalDigit(ch))
         VLT_ASSERT(false,
@@ -472,22 +491,24 @@ Token Scanner::scanDecimal()
     return { TokenKind::IntLit, offset };
 }
 
-Token Scanner::scanFloat()
+std::pair<TokenKind, U32> Scanner::scanFloat()
 {
     VLT_ASSERT(false, "Not implemented yet :(");
 }
 
-Token Scanner::scanComment(const bool multiLine)
+std::pair<TokenKind, U32> Scanner::scanComment(const bool multiLine)
 {
-    const auto offset = getGlobalSourceOffset(m_pos);
+    const auto offset = m_pos;
+    auto tokenKind = TokenKind::Comment;
     if (multiLine)
     {
         skipIf([](const char ch1, const char ch2) { return ch1 == '*' && ch2 == '/'; });
         if (peek() != '*')
         {
-            m_diagEngine.handle(LexerDiagnostic::Kind::UnclosedMultiLineComment,
-                                offset,
-                                "expected '*/' at the end of the comment.");
+            m_handleDiagnostic(LexerDiagnostic::Kind::UnclosedMultiLineComment,
+                               offset,
+                               "expected '*/' at the end of the comment.");
+            tokenKind = TokenKind::Error;
         }
         else
         {
@@ -505,7 +526,7 @@ Token Scanner::scanComment(const bool multiLine)
                { return isNewLineUnix(ch1) || isNewLineWindows(ch1, ch2); });
     }
 
-    return { TokenKind::Comment, offset };
+    return { tokenKind, offset };
 }
 
 void Scanner::skipWhitespace()
