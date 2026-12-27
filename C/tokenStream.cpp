@@ -1,5 +1,10 @@
 #include "include/C/tokenStream.h"
 
+#include "base/diagnostics.h"
+#include "base/source.h"
+#include "base/symbolTable.h"
+#include "utils/vlt_assert.h"
+
 namespace vlt
 {
 TokenStream::TokenStream(Source& source, DiagnosticEngine& diagEngine, IdentTable& identTable)
@@ -11,14 +16,15 @@ TokenStream::TokenStream(Source& source, DiagnosticEngine& diagEngine, IdentTabl
 
 Token TokenStream::peek() const
 {
+    VLT_DASSERT(m_pos < m_tokens.size());
     return m_tokens[m_pos];
 }
 
 Token TokenStream::advance()
 {
-    const auto token = m_tokens[m_pos];
     const auto tokensSize = m_tokens.size();
-    VLT_DASSERT(m_pos <= tokensSize);
+    VLT_DASSERT(m_pos < tokensSize);
+    const auto token = m_tokens[m_pos];
     if (m_pos == tokensSize - 1)
     {
         if (token.kind == TokenKind::Eof)
