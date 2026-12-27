@@ -184,15 +184,28 @@ TEST(ScannerTest, shouldScanCommentsSuccessfully)
     for (U32 iToken{}; iToken < commentsSize; iToken++)
     {
         const auto [tokenKind, offset] = scanner.scan();
-        if (tokenKind != TokenKind::Comment)
-            std::cout
-                << "tokenKind: "
-                << static_cast<int>(tokenKind)
-                << "\niToken: "
-                << iToken
-                << "\noffset: "
-                << offset
-                << std::endl;
         EXPECT_EQ(tokenKind, TokenKind::Comment);
+    }
+}
+
+TEST(ScannerTest, shouldScanDecimalsCorrectly)
+{
+    constexpr auto tokensSize{ 24 };
+    constexpr char bytesString[]
+        = "0 1 2 9 10 42 99 100 123 255 256 512 999 1000 12345 123456 999999 1000000 2147483647 "
+          "2147483648 4294967295 4294967296 9223372036854775 1844674407370955";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
     }
 }
