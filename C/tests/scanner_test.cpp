@@ -47,3 +47,69 @@ TEST(ScannerTest, shouldScanKeywordsCorrectly)
     const auto [tokenKind, offset] = scanner.scan();
     EXPECT_EQ(tokenKind, TokenKind::Eof);
 }
+
+TEST(ScannerTest, shouldScanOperatorsCorrectly)
+{
+    constexpr std::array allOpTokenKinds{
+        TokenKind::opAdd,
+        TokenKind::opSub,
+        TokenKind::puncAsterisk /*Scanner doesn't have enough context to decipher whether the token
+                                   is an asterisk or a multiplication operator, so it takes a more
+                                   general token kind, which is an asterisk*/
+        ,
+        TokenKind::opQuo,
+        TokenKind::opRem,
+        TokenKind::opAnd,
+        TokenKind::opOr,
+        TokenKind::opXor,
+        TokenKind::opShl,
+        TokenKind::opShr,
+        TokenKind::opAndNot,
+        TokenKind::opAddAssign,
+        TokenKind::opSubAssign,
+        TokenKind::opMulAssign,
+        TokenKind::opQuoAssign,
+        TokenKind::opRemAssign,
+        TokenKind::opAndAssign,
+        TokenKind::opOrAssign,
+        TokenKind::opXorAssign,
+        TokenKind::opShlAssign,
+        TokenKind::opShrAssign,
+        TokenKind::opAndNotAssign,
+        TokenKind::opLAnd,
+        TokenKind::opLOr,
+        TokenKind::opRArrow,
+        TokenKind::opInc,
+        TokenKind::opDec,
+        TokenKind::opEql,
+        TokenKind::opLss,
+        TokenKind::opGtr,
+        TokenKind::opAssign,
+        TokenKind::opNot,
+        TokenKind::opNeq,
+        TokenKind::opLeq,
+        TokenKind::opGeq,
+    };
+    constexpr auto bytesSize = 106; // exclude the null-terminator
+    constexpr std::span bytes("+ -  *  /  %  &  |  ^  << >> &^ += -= *= /= %= &= |= ^= <<= >>= &^= "
+                              "&& || -> ++ -- == <  >  =  !  != <= >=",
+                              bytesSize);
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < allOpTokenKinds.size(); iToken++)
+    {
+        const auto [actualTokenKind, offset] = scanner.scan();
+        const auto expectedTokenKind = allOpTokenKinds[iToken];
+        EXPECT_EQ(actualTokenKind, expectedTokenKind);
+    }
+
+    // Test the end of the file
+    const auto [tokenKind, offset] = scanner.scan();
+    EXPECT_EQ(tokenKind, TokenKind::Eof);
+}
