@@ -113,3 +113,43 @@ TEST(ScannerTest, shouldScanOperatorsCorrectly)
     const auto [tokenKind, offset] = scanner.scan();
     EXPECT_EQ(tokenKind, TokenKind::Eof);
 }
+
+TEST(ScannerTest, shouldScanPunctuatorsCorrectly)
+{
+    constexpr std::array allPuncTokenKinds{
+        TokenKind::puncLParen,    TokenKind::puncLBrack,   TokenKind::puncLBrace,
+        TokenKind::puncRParen,    TokenKind::puncRBrack,   TokenKind::puncRBrace,
+        TokenKind::puncComma,     TokenKind::puncPeriod,   TokenKind::puncColon,
+        TokenKind::puncSemicolon, TokenKind::puncEllipsis, TokenKind::puncAsterisk,
+        TokenKind::puncHash,
+    };
+    constexpr auto bytesSize = 27; // exclude the null-terminator
+    constexpr std::span bytes("( [ { ) ] } , . : ; ... * #", bytesSize);
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < allPuncTokenKinds.size(); iToken++)
+    {
+        const auto [actualTokenKind, offset] = scanner.scan();
+        const auto expectedTokenKind = allPuncTokenKinds[iToken];
+        if (actualTokenKind != expectedTokenKind)
+            std::cout
+                << "actualTokenKind: "
+                << static_cast<int>(actualTokenKind)
+                << "\nexpectedTokenKind: "
+                << static_cast<int>(expectedTokenKind)
+                << "\niToken: "
+                << iToken
+                << std::endl;
+        EXPECT_EQ(actualTokenKind, expectedTokenKind);
+    }
+
+    // Test the end of the file
+    const auto [tokenKind, offset] = scanner.scan();
+    EXPECT_EQ(tokenKind, TokenKind::Eof);
+}

@@ -118,6 +118,10 @@ std::pair<TokenKind, U32> Scanner::scan()
             return { TokenKind::puncAsterisk, offset };
         }
 
+    case '#':
+        advance();
+        return { TokenKind::puncHash, offset };
+
     case '/':
         advance();
         ch = peek();
