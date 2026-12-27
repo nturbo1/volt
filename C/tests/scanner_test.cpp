@@ -363,3 +363,46 @@ TEST(ScannerTest, shouldScanHexaDecimalsWithSuffixesCorrectly)
         EXPECT_EQ(tokenKind, TokenKind::IntLit);
     }
 }
+
+TEST(ScannerTest, shouldScanOctaDecimalsCorrectly)
+{
+    constexpr auto tokensSize{ 23 };
+    constexpr char bytesString[]
+        = "00 01 02 07 010 011 012 017 020 077 0100 0123 0177 0200 0377 0777 01000 01234 017777 "
+          "077777 077777777 017777777777 07777777777 ";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
+    }
+}
+
+TEST(ScannerTest, shouldScanOctaDecimalsWithSuffixesCorrectly)
+{
+    constexpr auto tokensSize{ 17 };
+    constexpr char bytesString[] = "00u 07u 077u 0777u 07777U 077l 077L 077ll 077LL 077ul 077UL "
+                                   "077lu 077LU 077ull 077ULL 077llu 077LLU ";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
+    }
+}
