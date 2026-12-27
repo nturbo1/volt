@@ -316,3 +316,50 @@ TEST(ScannerTest, shouldScanHexFloatsCorrectly)
         EXPECT_EQ(tokenKind, TokenKind::FloatLit);
     }
 }
+
+TEST(ScannerTest, shouldScanHexaDecimalsCorrectly)
+{
+    constexpr auto tokensSize{ 42 };
+    constexpr char bytesString[]
+        = "0x0 0x1 0x2 0x9 0xa 0xb 0xc 0xd 0xe 0xf 0X0 0X1 0XA 0XB 0XC 0XD 0XE 0XF 0x10 0x1f 0x20 "
+          "0x7f 0x80 0xff 0x100 0x123 0xabc 0xABC 0xdead 0xDEAD 0xdeadbeef 0xDEADBEEF 0x12345678 "
+          "0xffffffff 0xFFFFFFFF 0x100000000 0x7fffffff 0x80000000 0x7fffffffffffffff "
+          "0x8000000000000000 0xffffffffffffffff 0xFFFFFFFFFFFFFFFF ";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
+    }
+}
+
+TEST(ScannerTest, shouldScanHexaDecimalsWithSuffixesCorrectly)
+{
+    constexpr auto tokensSize{ 22 };
+    constexpr char bytesString[]
+        = "0x0u 0x1u 0xffu 0xFFFFU 0xffl 0xFFL 0xffffll 0xFFFFLL 0xFFul 0xFFUL 0xFFlu 0xFFLU "
+          "0xFFull 0xFFULL 0xFFllu 0xFFLLU 0x12345678u 0x12345678ul 0x12345678ull 0x12345678U "
+          "0x12345678UL 0x12345678ULL ";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
+    }
+}
