@@ -3,6 +3,7 @@
 #include "gtest/gtest.h"
 
 #include <array>
+#include <cstring>
 #include <filesystem>
 #include <span>
 
@@ -152,4 +153,46 @@ TEST(ScannerTest, shouldScanPunctuatorsCorrectly)
     // Test the end of the file
     const auto [tokenKind, offset] = scanner.scan();
     EXPECT_EQ(tokenKind, TokenKind::Eof);
+}
+
+TEST(ScannerTest, shouldScanCommentsSuccessfully)
+{
+    constexpr auto commentsSize{ 6 };
+    constexpr char bytesString[]
+        = "// a simple single line comment" // 1
+          "\n// another simple single line comment" // 2
+          "                       // a single line comment preceded by whitespace" // 3
+          "\n/* a simple multi-line comment */" // 3
+          "\n/* another simple multi-line comment */" // 4
+          "\n             /* a multi-line comment preceded by whitespace */" // 5
+          "\n\n\n\n\n\n\n\n\n"
+          "\n/*The silver lantern flickered against the sudden autumn wind." // 6
+          "\nForty-two wooden crates sat stacked near the edge of the quiet harbor."
+          "\nA stray cat paused on the cobblestone wall before disappearing into the fog."
+          "\nSomeone left an open notebook beside a half-empty cup of espresso."
+          "\nDistant thunder rolled across the valley just as the streetlights clicked on."
+          "\n*/";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < commentsSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        if (tokenKind != TokenKind::Comment)
+            std::cout
+                << "tokenKind: "
+                << static_cast<int>(tokenKind)
+                << "\niToken: "
+                << iToken
+                << "\noffset: "
+                << offset
+                << std::endl;
+        EXPECT_EQ(tokenKind, TokenKind::Comment);
+    }
 }

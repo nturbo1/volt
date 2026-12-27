@@ -506,7 +506,7 @@ std::pair<TokenKind, U32> Scanner::scanComment(const bool multiLine)
     auto tokenKind = TokenKind::Comment;
     if (multiLine)
     {
-        skipIf([](const char ch1, const char ch2) { return ch1 == '*' && ch2 == '/'; });
+        skipIf([](const char ch1, const char ch2) { return ch1 != '*' || ch2 != '/'; });
         if (peek() != '*')
         {
             m_handleDiagnostic(LexerDiagnostic::Kind::UnclosedMultiLineComment,
@@ -527,7 +527,7 @@ std::pair<TokenKind, U32> Scanner::scanComment(const bool multiLine)
     else
     {
         skipIf([](const char ch1, const char ch2)
-               { return isNewLineUnix(ch1) || isNewLineWindows(ch1, ch2); });
+               { return !isNewLineUnix(ch1) && !isNewLineWindows(ch1, ch2); });
     }
 
     return { tokenKind, offset };
