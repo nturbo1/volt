@@ -461,11 +461,6 @@ std::pair<TokenKind, U32> Scanner::scanNumber()
     }
 }
 
-std::pair<TokenKind, U32> Scanner::scanInt()
-{
-    VLT_ASSERT(false, "Not implemented yet :(");
-}
-
 std::pair<TokenKind, U32> Scanner::scanOctal()
 {
     VLT_ASSERT(false, "Not implemented yet :(");

@@ -209,3 +209,27 @@ TEST(ScannerTest, shouldScanDecimalsCorrectly)
         EXPECT_EQ(tokenKind, TokenKind::IntLit);
     }
 }
+
+TEST(ScannerTest, shouldScanDecimalsWithSuffixesCorrectly)
+{
+    constexpr auto tokensSize{ 56 };
+    constexpr char bytesString[]
+        = "0u 1u 42u 123456u 0U 1U 42U 123456U 0l 1l 42l 123456l 0L 1L 42L 123456L 0ul 1ul 42ul "
+          "123456ul 0UL 1UL 42UL 123456UL 0lu 1lu 42lu 123456lu 0LU 1LU 42LU 123456LU 0ll 1ll 42ll "
+          "123456ll 0LL 1LL 42LL 123456LL 0ull 1ull 42ull 123456ull 0ULL 1ULL 42ULL 123456ULL 0llu "
+          "1llu 42llu 123456llu 0LLU 1LLU 42LLU 123456LLU";
+    const std::span bytes(bytesString, std::strlen(bytesString));
+
+    // GIVEN
+    const NewLineHandler mockNewLineHandler = [](U32) { };
+    const IdentHandler mockIdentHandler = [](std::string_view) { };
+    const DiagnosticHandler mockDiagnosticHandler
+        = { [](LexerDiagnostic::Kind, U32, const std::optional<std::string>&) { } };
+    Scanner scanner(bytes, mockNewLineHandler, mockIdentHandler, mockDiagnosticHandler);
+
+    for (U32 iToken{}; iToken < tokensSize; iToken++)
+    {
+        const auto [tokenKind, offset] = scanner.scan();
+        EXPECT_EQ(tokenKind, TokenKind::IntLit);
+    }
+}
